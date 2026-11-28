@@ -126,9 +126,26 @@ jobs:
             cd release
             sha256sum --check checksums.txt
           )
+      - name: Classify release channel from tag
+        id: channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          # A tag carrying a suffix (v1.10.2-beta01, v1.9.6-beta.1) is a
+          # prerelease and must never become the Latest stable channel.
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          prerelease: ${{ steps.channel.outputs.prerelease }}
+          make_latest: ${{ steps.channel.outputs.latest }}
           files: |
             release/*.zip
             release/checksums.txt
