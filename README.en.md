@@ -332,6 +332,10 @@ Back up the entire `data_dir`, especially `key-peppers`. Losing pepper material 
 
 Auth quotas are management-only. Supported OAuth collectors are Codex/ChatGPT, Claude, Antigravity, Kimi, and xAI; API-key-only credentials are excluded. Opening the auth-quotas page reads the local cache; Sync upstream / Refresh page requests upstream. A failed refresh retains the last successful snapshot and marks it `stale`. Snapshots and responses exclude OAuth tokens, upstream account IDs, auth-file paths, proxy URLs, and raw upstream payloads.
 
+### Routing
+
+Routing under Auth Quotas supports round-robin, fill-first, least-busy, and **CPA Native**. By default this plugin selects the auth and can enable session affinity. Under CPA Native, weights, failover, and session stickiness belong to the host CPA; this plugin keeps key policy, billing, and usage correlation, and stops maintaining its own affinity and rotation cursors. CPA Native requires every auth concurrency limit to be 0: enabling it while a positive limit exists is rejected (400), and after enabling, single or batch writes setting a positive limit are also rejected (400) without erasing existing limits. Clear the limits to enable it. Previously saved plugin session affinity and idle TTL are retained and restored when switching back. A strategy change never re-binds requests already in flight: after switching from CPA Native back to plugin routing, native requests still in flight finish natively; until they drain, single or batch writes setting a positive concurrency limit are rejected (400) with retry guidance, while `0` clears remain allowed. A stale positive cap for a deleted credential can still be cleared via `POST credit-manager/auth-quotas/concurrency` with `provider`, `auth_id`, and `max_concurrent_requests: 0`.
+
 ## Operations and Verification
 
 - A SQLite database permits one writer process. The plugin protects it with an exclusive `*.lock`.

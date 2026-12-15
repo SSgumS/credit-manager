@@ -206,6 +206,7 @@ func runStream(ctx context.Context, svc *service.Service, req rpcExecutorRequest
 			Headers:       forwardHeaders(req.Headers, body, reservation.ID),
 			Query:         req.Query,
 			Alt:           req.Alt,
+			CallerScope:   metadataString(req.Metadata, service.CallerScopeMetadataKey),
 		},
 		HostCallbackID: req.HostCallbackID,
 	})
@@ -458,6 +459,7 @@ func hostModelExecute(hostCallbackID string, req pluginapi.ExecutorRequest, body
 			Query:         req.Query,
 			Alt:           req.Alt,
 			AuthID:        strings.TrimSpace(opt.PinAuthID),
+			CallerScope:   metadataString(req.Metadata, service.CallerScopeMetadataKey),
 		},
 		HostCallbackID: hostCallbackID,
 	})

@@ -179,6 +179,29 @@ func TestAcceptsGzip(t *testing.T) {
 	}
 }
 
+func TestConsoleExposesCPANativeRoutingControls(t *testing.T) {
+	page := string(consolePage().Body)
+	for _, text := range []string{
+		`<option value="cpa-native">CPA 原生路由</option>`,
+		`id="authRoutingNativeNote"`,
+		"由 CPA 负责权重、故障转移与会话粘性；本插件保留 Key 策略和计费。启用前需将所有认证并发上限清零。",
+		"function syncAuthRoutingNativeControls()",
+		"function syncAuthRoutingPageControls()",
+		"el.disabled = native;",
+		"input.disabled = native;",
+		"CPA 原生路由",
+		"en:'CPA Native'",
+		".auth-routing-row[hidden] { display: none; }",
+		"state.authRoutingStrategy",
+		"() => closeAuthRoutingModal()",
+		"force = force === true",
+	} {
+		if !strings.Contains(page, text) {
+			t.Fatalf("console page is missing CPA native routing support: %q", text)
+		}
+	}
+}
+
 func TestConsoleAuthQuotasPaintWithTheirTab(t *testing.T) {
 	page := string(consolePage().Body)
 	for _, text := range []string{

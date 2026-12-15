@@ -532,7 +532,7 @@ func (s *Service) AcquireAuthWarmup(ctx context.Context, runID string, auth stor
 	if s.warmupHolds == nil {
 		s.warmupHolds = make(map[string]store.AuthIdentity)
 	}
-	if s.authWarmupBusyLocked(provider, authID) || s.activeAuthRequestsLocked(provider, authID, "") > 0 {
+	if s.authWarmupBusyLocked(provider, authID) || s.activeAuthRequestsLocked(provider, authID, "") > 0 || s.authPossiblyActiveNativeLocked(provider, authID) {
 		return store.ErrConcurrentLimit
 	}
 	s.warmupHolds[runID] = auth

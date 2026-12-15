@@ -132,9 +132,24 @@ type pendingAuthCapture struct {
 	ledgerID        string
 	auth            store.AuthIdentity
 	hasAuth         bool
-	usage           money.TokenUsage
-	hasUsage        bool
-	usageTier       string
+	// routingMode is the strategy that owns this request's auth selection for
+	// its whole lifetime, so retries never mix CM and CPA-native binding.
+	routingMode string
+	// routingPinned records that routingMode and the affinity fields were
+	// snapshotted together at first pick.
+	routingPinned     bool
+	routingAffinity   bool
+	routingTTLSeconds int64
+	// nativePickMade records that a native-mode selection was already offered
+	// to CPA, even though no auth was bound here; retries use it to reject
+	// all-excluded re-picks.
+	nativePickMade bool
+	// nativeCandidates lists the possibly selected auth identities of a native
+	// request. CPA selects without a callback, so warmup treats them as active.
+	nativeCandidates map[string]struct{}
+	usage            money.TokenUsage
+	hasUsage         bool
+	usageTier        string
 	// settling is true while a settlement is between its capture snapshot and its
 	// ledger commit; the ledger ID is not valid yet.
 	settling bool

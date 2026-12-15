@@ -59,7 +59,17 @@ func (s *Service) SetAuthConcurrencyLimit(ctx context.Context, provider, authID 
 	if maxConcurrent < 0 {
 		return AuthQuotaOverviewItem{}, fmt.Errorf("%w: max concurrent requests must not be negative", store.ErrInvalidArgument)
 	}
-	if err := s.store.UpsertAuthConcurrencyLimit(ctx, provider, authID, maxConcurrent); err != nil {
+	if maxConcurrent > 0 {
+		s.authMu.Lock()
+		err := s.guardPositiveAuthCapWritesLocked(ctx)
+		if err == nil {
+			err = s.store.UpsertAuthConcurrencyLimit(ctx, provider, authID, maxConcurrent)
+		}
+		s.authMu.Unlock()
+		if err != nil {
+			return AuthQuotaOverviewItem{}, err
+		}
+	} else if err := s.store.UpsertAuthConcurrencyLimit(ctx, provider, authID, maxConcurrent); err != nil {
 		return AuthQuotaOverviewItem{}, err
 	}
 	source, files, err := s.authQuotaFiles(ctx)
@@ -100,7 +110,17 @@ func (s *Service) SetAuthConcurrencyLimits(ctx context.Context, filter AuthQuota
 	if err != nil {
 		return AuthConcurrencyBatchResult{}, err
 	}
-	if err := s.store.UpsertAuthConcurrencyLimits(ctx, limits); err != nil {
+	if maxConcurrent > 0 {
+		s.authMu.Lock()
+		err = s.guardPositiveAuthCapWritesLocked(ctx)
+		if err == nil {
+			err = s.store.UpsertAuthConcurrencyLimits(ctx, limits)
+		}
+		s.authMu.Unlock()
+		if err != nil {
+			return AuthConcurrencyBatchResult{}, err
+		}
+	} else if err := s.store.UpsertAuthConcurrencyLimits(ctx, limits); err != nil {
 		return AuthConcurrencyBatchResult{}, err
 	}
 	return AuthConcurrencyBatchResult{Updated: len(limits), MaxConcurrentRequests: maxConcurrent}, nil
@@ -207,19 +227,22 @@ func (s *Service) PickAuthForRequest(ctx context.Context, model, sessionKey, res
 	if s == nil || len(candidates) == 0 {
 		return "", false, nil
 	}
+	settings, errSettings := s.ReservationRoutingSettings(ctx, reservationID)
+	if errSettings != nil {
+		return "", false, errSettings
+	}
+	if settings.Strategy == store.AuthRoutingNative {
+		return "", false, nil
+	}
 	limits, err := s.store.ListAuthConcurrencyLimits(ctx)
 	if err != nil {
 		return "", false, err
 	}
-	strategy := store.AuthRoutingRoundRobin
-	affinity := false
+	strategy := settings.Strategy
+	affinity := settings.SessionAffinity
 	ttl := time.Duration(store.DefaultSessionAffinityTTLSeconds) * time.Second
-	if settings, errSettings := s.store.GetAuthRoutingSettings(ctx); errSettings == nil {
-		strategy = settings.Strategy
-		affinity = settings.SessionAffinity
-		if settings.SessionAffinityTTLSeconds > 0 {
-			ttl = time.Duration(settings.SessionAffinityTTLSeconds) * time.Second
-		}
+	if settings.SessionAffinityTTLSeconds > 0 {
+		ttl = time.Duration(settings.SessionAffinityTTLSeconds) * time.Second
 	}
 	sessionKey = strings.TrimSpace(sessionKey)
 	s.authMu.Lock()
@@ -377,6 +400,175 @@ func (s *Service) HasPriorAuthPick(reservationID string) bool {
 	defer s.authMu.Unlock()
 	pending := s.authPending[reservationID]
 	return pending != nil && pending.active && pending.hasAuth
+}
+
+// HasPriorNativePick reports whether a native-mode selection was already
+// offered for reservationID, i.e. CPA is re-picking after an earlier attempt.
+func (s *Service) HasPriorNativePick(reservationID string) bool {
+	if s == nil {
+		return false
+	}
+	reservationID = strings.TrimSpace(reservationID)
+	if reservationID == "" {
+		return false
+	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	pending := s.authPending[reservationID]
+	return pending != nil && pending.active && pending.nativePickMade
+}
+
+// ReservationRoutingSettings reads the persisted routing settings and pins the
+// strategy plus affinity/TTL on the reservation's first pick. Later picks reuse
+// the pinned snapshot without another database read so a mid-flight settings
+// change never downgrades or upgrades a request's routing mode. Lock order is
+// authMu, shared with the positive-cap write guard so switching strategy and
+// the first pick cannot race.
+func (s *Service) ReservationRoutingSettings(ctx context.Context, reservationID string) (store.AuthRoutingSettings, error) {
+	if s == nil {
+		return store.AuthRoutingSettings{Strategy: store.AuthRoutingRoundRobin, SessionAffinityTTLSeconds: store.DefaultSessionAffinityTTLSeconds}, nil
+	}
+	reservationID = strings.TrimSpace(reservationID)
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	s.ensureAuthPendingLocked()
+	if reservationID != "" {
+		if pending := s.authPending[reservationID]; pending != nil && pending.routingPinned {
+			ttl := pending.routingTTLSeconds
+			if ttl <= 0 {
+				ttl = store.DefaultSessionAffinityTTLSeconds
+			}
+			return store.AuthRoutingSettings{Strategy: pending.routingMode, SessionAffinity: pending.routingAffinity, SessionAffinityTTLSeconds: ttl}, nil
+		}
+	}
+	settings, err := s.store.GetAuthRoutingSettings(ctx)
+	if err != nil {
+		return store.AuthRoutingSettings{}, err
+	}
+	if settings.Strategy == "" {
+		settings.Strategy = store.AuthRoutingRoundRobin
+	}
+	if reservationID == "" {
+		return settings, nil
+	}
+	pending := s.authPending[reservationID]
+	if pending == nil {
+		return settings, nil
+	}
+	if pending.routingMode != "" {
+		settings.Strategy = pending.routingMode
+	}
+	pending.routingMode = settings.Strategy
+	pending.routingAffinity = settings.SessionAffinity
+	pending.routingTTLSeconds = settings.SessionAffinityTTLSeconds
+	pending.routingPinned = true
+	return settings, nil
+}
+
+// guardPositiveAuthCapWritesLocked rejects positive cap writes while CPA-native
+// routing is active or native requests are still draining. Caller holds authMu
+// authMu.
+func (s *Service) guardPositiveAuthCapWritesLocked(ctx context.Context) error {
+	s.pruneAuthPendingLocked(time.Now())
+	settings, err := s.store.GetAuthRoutingSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if settings.Strategy == store.AuthRoutingNative {
+		return store.ErrRoutingCapConflict
+	}
+	for _, pending := range s.authPending {
+		if pending != nil && pending.active && pending.routingMode == store.AuthRoutingNative {
+			return store.ErrRoutingCapDraining
+		}
+	}
+	return nil
+}
+
+// NativePickResult reports which offered candidates a native selection pass
+// excluded: trusted provider exclusions plus warming-busy candidates.
+type NativePickResult struct {
+	Excluded []string
+}
+
+// RecordNativePick records one CPA-native selection pass for reservationID and
+// returns candidate IDs excluded because that auth is warming or explicitly
+// excluded. The remaining candidates are remembered as possibly active until
+// execution finishes.
+func (s *Service) RecordNativePick(reservationID string, candidates []AuthPickCandidate, explicitExcluded ...string) NativePickResult {
+	if s == nil {
+		return NativePickResult{}
+	}
+	reservationID = strings.TrimSpace(reservationID)
+	explicit := make(map[string]struct{}, len(explicitExcluded))
+	for _, id := range explicitExcluded {
+		if id = strings.TrimSpace(id); id != "" {
+			explicit[id] = struct{}{}
+		}
+	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	s.ensureAuthPendingLocked()
+	s.pruneAuthPendingLocked(time.Now())
+	result := NativePickResult{Excluded: make([]string, 0)}
+	possible := make(map[string]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		id := strings.TrimSpace(candidate.ID)
+		if id == "" {
+			continue
+		}
+		provider := authLimitProvider(candidate.Provider)
+		warming := s.authWarmupBusyLocked(provider, id)
+		_, skip := explicit[id]
+		if skip || warming {
+			result.Excluded = append(result.Excluded, id)
+			continue
+		}
+		if provider != "" {
+			possible[provider+"\x00"+id] = struct{}{}
+		}
+	}
+	if pending := s.authPending[reservationID]; pending != nil {
+		pending.nativePickMade = true
+		if pending.nativeCandidates == nil {
+			pending.nativeCandidates = make(map[string]struct{}, len(possible))
+		}
+		for key := range possible {
+			pending.nativeCandidates[key] = struct{}{}
+		}
+		if pending.routingMode == "" {
+			pending.routingMode = store.AuthRoutingNative
+		}
+	}
+	return result
+}
+
+// AuthPossiblyActiveNative reports whether any live native-mode request could
+// currently be executing on provider/authID.
+func (s *Service) AuthPossiblyActiveNative(provider, authID string) bool {
+	if s == nil {
+		return false
+	}
+	provider, authID = authLimitProvider(provider), strings.TrimSpace(authID)
+	if authID == "" {
+		return false
+	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	return s.authPossiblyActiveNativeLocked(provider, authID)
+}
+
+func (s *Service) authPossiblyActiveNativeLocked(provider, authID string) bool {
+	key := provider + "\x00" + authID
+	for _, pending := range s.authPending {
+		if pending == nil || !pending.active || pending.routingMode != store.AuthRoutingNative {
+			continue
+		}
+		if _, ok := pending.nativeCandidates[key]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // bindPickLocked attributes a scheduler pick to reservationID when it is a
@@ -541,10 +733,14 @@ func authLimitProvider(provider string) string {
 
 // AuthRoutingSettings returns the plugin auth pick strategy.
 func (s *Service) AuthRoutingSettings(ctx context.Context) (store.AuthRoutingSettings, error) {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
 	return s.store.GetAuthRoutingSettings(ctx)
 }
 
 // UpdateAuthRoutingSettings persists the plugin auth pick strategy.
 func (s *Service) UpdateAuthRoutingSettings(ctx context.Context, settings store.AuthRoutingSettings) (store.AuthRoutingSettings, error) {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
 	return s.store.UpsertAuthRoutingSettings(ctx, settings)
 }

@@ -378,6 +378,8 @@
     '轮询': { 'zh-TW':'輪詢', en:'Round-robin', ru:'По кругу' },
     '填充优先': { 'zh-TW':'填充優先', en:'Fill first', ru:'До заполнения' },
     '最少忙碌': { 'zh-TW':'最少忙碌', en:'Least busy', ru:'Менее занятый' },
+    'CPA 原生路由': { 'zh-TW':'CPA 原生路由', en:'CPA Native', ru:'Нативный CPA' },
+    '由 CPA 负责权重、故障转移与会话粘性；本插件保留 Key 策略和计费。启用前需将所有认证并发上限清零。': { 'zh-TW':'由 CPA 負責權重、故障轉移與會話黏性；本外掛保留 Key 策略與計費。啟用前需將所有認證併發上限歸零。', en:'CPA owns weights, failover and session stickiness; this plugin keeps key policy and billing. Clear all auth concurrency limits before enabling.', ru:'CPA отвечает за веса, failover и привязку сессий; плагин сохраняет политику ключей и биллинг. Перед включением обнулите лимиты параллельности.' },
     '会话粘性': { 'zh-TW':'會話黏性', en:'Session affinity', ru:'Привязка сессий' },
     '同会话优先复用同一认证，不可用时自动切换': { 'zh-TW':'同會話優先複用同一認證，不可用時自動切換', en:'Reuses auth per session; fails over if unavailable', ru:'Один auth на сессию; переключение при отказе' },
     '粘性空闲': { 'zh-TW':'黏性空閒', en:'Affinity idle TTL', ru:'Таймаут привязки' },
@@ -509,6 +511,7 @@
     authQuotaRequest: null,
     authQuotaRequestSeq: 0,
     authQuotaEpoch: 0,
+    authRoutingStrategy: '',
     allKeys: [],
     usedAuths: [],
     modelPrices: {},
@@ -5834,6 +5837,7 @@
       return '<article class="card auth-quota-card'+(refreshing ? ' is-refreshing' : '')+(needsUpstream ? ' needs-upstream' : '')+'" data-provider="'+esc(provider || 'unknown')+'"><header class="auth-quota-header"><div class="auth-quota-identity"><div class="auth-quota-identity-row"><div class="auth-quota-identity-main"><span class="auth-quota-provider-icon" aria-hidden="true">'+authQuotaProviderIcon(provider)+'</span><p class="auth-quota-provider'+(authQuotaProviderIsBrand(provider) ? '' : ' is-custom')+'" title="'+esc(provider || t('未知提供商'))+'">'+esc(authQuotaProviderName(provider))+'</p>'+planLabel+'</div><span class="badge '+badge.tone+'">'+esc(badge.text)+'</span></div><div class="auth-quota-account-row"><h2 class="auth-quota-title" title="'+esc(authQuotaValue(item, 'display_name') || t('未命名认证'))+'">'+esc(authQuotaValue(item, 'display_name') || t('未命名认证'))+'</h2><p class="auth-quota-sync" title="上次同步 '+esc(authQuotaTime(authQuotaValue(item, 'last_success_at')))+'"><span class="auth-quota-sync-icon" aria-hidden="true">'+authQuotaIcon('clock')+'</span><span>同步</span> '+esc(authQuotaShortTime(authQuotaValue(item, 'last_success_at')))+'</p></div>'+ (warmupStatus ? '<div class="auth-quota-warmup-row">'+warmupStatus+'</div>' : '') +'</div><div class="auth-quota-cost-grid"><div class="auth-quota-cost"><span>'+authQuotaIcon('coin')+esc(t('当前费用'))+'</span><strong title="'+esc(costs.used)+'">'+esc(costs.used)+'</strong></div><div class="auth-quota-cost'+(remainingEmpty ? ' is-muted' : '')+'" title="'+esc(remainingTitle)+'"><span>'+authQuotaIcon('wallet')+esc(t('预估剩余'))+'</span><strong title="'+esc(remainingTitle)+'">'+esc(costs.remaining)+'</strong></div><div class="auth-quota-cost'+(availableEmpty ? ' is-muted' : '')+'" title="'+esc(availableTitle)+'"><span>'+authQuotaIcon('trend')+esc(t('预计可用'))+'</span><strong title="'+esc(availableTitle)+'">'+esc(costs.available)+'</strong></div>'+concurrentInput+'</div><div class="auth-quota-header-tools">'+weekSelect+'<div class="auth-quota-actions">'+warmupBtn+reloadBtn+'</div></div></header>'+(error ? '<div class="auth-quota-error">'+esc(error)+'</div>' : '')+'<div class="auth-quota-window-grid">'+cards+'</div></article>';
     }).join('');
     $('authQuotaList').innerHTML = authQuotaStatusBanner(items) + cardsHtml;
+    syncAuthRoutingPageControls();
   }
   function authQuotaWarmupStatus(warmup) {
     const status = String(authQuotaValue(warmup, 'status') || '');
@@ -6694,8 +6698,8 @@
   $('btnAuthRoutingSettings').addEventListener('click', () => {
     openAuthRoutingModal().catch(e => flash(e.message, false));
   });
-  $('btnCloseAuthRoutingModal').addEventListener('click', closeAuthRoutingModal);
-  $('btnCancelAuthRouting').addEventListener('click', closeAuthRoutingModal);
+  $('btnCloseAuthRoutingModal').addEventListener('click', () => closeAuthRoutingModal());
+  $('btnCancelAuthRouting').addEventListener('click', () => closeAuthRoutingModal());
   $('btnSaveAuthRouting').addEventListener('click', () => {
     saveAuthRouting().catch(e => flash(e.message, false));
   });
@@ -6737,17 +6741,56 @@
   let authRoutingSaving = false;
   function applyAuthRouting(result) {
     if (!result) return;
+    if (result.strategy) state.authRoutingStrategy = result.strategy;
     if (result.strategy && $('authQuotaRoutingStrategy')) $('authQuotaRoutingStrategy').value = result.strategy;
     if ($('authQuotaSessionAffinity')) $('authQuotaSessionAffinity').checked = !!result.session_affinity;
     const ttl = Number(result.session_affinity_ttl_seconds || 0) || 3600;
     if ($('authQuotaSessionAffinityTTL')) $('authQuotaSessionAffinityTTL').value = String(Math.max(60, ttl));
+    syncAuthRoutingNativeControls();
+    syncAuthRoutingPageControls();
   }
+  function syncAuthRoutingPageControls() {
+    const native = state.authRoutingStrategy === 'cpa-native';
+    ['btnAuthQuotaBatchPage', 'btnAuthQuotaBatchFilter'].forEach(id => {
+      const btn = $(id);
+      if (btn) btn.disabled = native;
+    });
+    document.querySelectorAll('.auth-quota-concurrency-input').forEach(input => {
+      input.disabled = native;
+      if (input.closest) {
+        const box = input.closest('.auth-quota-concurrency');
+        if (box) box.classList.toggle('is-disabled', native);
+      }
+    });
+  }
+  function syncAuthRoutingNativeControls() {
+    const select = $('authQuotaRoutingStrategy');
+    const native = !!select && select.value === 'cpa-native';
+    const note = $('authRoutingNativeNote');
+    if (note) note.hidden = !native;
+    ['authQuotaSessionAffinity', 'authQuotaSessionAffinityTTL'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.disabled = native;
+      if (el.closest) {
+        const row = el.closest('.auth-routing-row');
+        if (row) row.classList.toggle('is-disabled', native);
+      }
+    });
+  }
+  $('authQuotaRoutingStrategy').addEventListener('change', syncAuthRoutingNativeControls);
   async function loadAuthRoutingStrategy() {
     if (!$('authQuotaRoutingStrategy') || !token()) return;
     applyAuthRouting(await api('GET', 'credit-manager/auth-quotas/routing'));
   }
   function closeAuthRoutingModal(force) {
+    force = force === true;
     if (authRoutingSaving && !force) return;
+    if (!force && state.authRoutingStrategy && $('authQuotaRoutingStrategy')) {
+      // Canceling discards the unsaved selection; show the persisted strategy again.
+      $('authQuotaRoutingStrategy').value = state.authRoutingStrategy;
+      syncAuthRoutingNativeControls();
+    }
     const modal = $('authRoutingModal');
     if (!modal) return;
     modal.classList.remove('open');
@@ -6772,6 +6815,7 @@
       ttl = Math.max(60, Math.floor(ttl));
       const payload = {
         strategy: $('authQuotaRoutingStrategy').value,
+        // Preserve the saved CM affinity/TTL so switching back restores them.
         session_affinity: !!($('authQuotaSessionAffinity') && $('authQuotaSessionAffinity').checked),
         session_affinity_ttl_seconds: ttl,
       };
