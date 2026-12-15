@@ -16,6 +16,15 @@ import (
 	"github.com/yuluo688/credit-manager/internal/usageparse"
 )
 
+var (
+	// ErrModelUnpriced reports a model without a pricing rule under the deny policy.
+	ErrModelUnpriced = errors.New("no pricing rule for model")
+	// ErrInvalidRequest reports a request the caller must fix, such as a missing model.
+	ErrInvalidRequest = errors.New("invalid request")
+	// ErrRequestTooLarge reports a request whose token estimate exceeds the configured maximum.
+	ErrRequestTooLarge = errors.New("request too large")
+)
+
 type ReservePlan struct {
 	Model          string
 	InputEstimate  int64
@@ -54,7 +63,7 @@ func (s *Service) BuildReservePlan(ctx context.Context, model string, body []byt
 		model = meta.model()
 	}
 	if model == "" {
-		return ReservePlan{}, fmt.Errorf("%w: model is required", store.ErrInvalidArgument)
+		return ReservePlan{}, fmt.Errorf("%w: %w: model is required", ErrInvalidRequest, store.ErrInvalidArgument)
 	}
 	plan := ReservePlan{Model: model}
 	rule, err := s.store.ResolvePricingRule(ctx, model)
@@ -70,7 +79,7 @@ func (s *Service) BuildReservePlan(ctx context.Context, model string, body []byt
 	case errors.Is(err, store.ErrPricingRuleNotFound):
 		switch s.cfg.Pricing.UnknownPolicy {
 		case config.UnknownPricingDeny:
-			return ReservePlan{}, fmt.Errorf("no pricing rule for model %q", model)
+			return ReservePlan{}, fmt.Errorf("%w %q", ErrModelUnpriced, model)
 		case config.UnknownPricingAllow:
 			plan.AllowUnpriced = true
 			plan.Amount = 0
@@ -104,7 +113,10 @@ func (s *Service) BuildReservePlan(ctx context.Context, model string, body []byt
 	}
 	inputEst, outputEst := estimateTokensWithLimit(body, meta.outputLimit(), s.cfg.Limits.DefaultOutputReserve, s.cfg.Limits.MaxTokenEstimate)
 	if err := s.cfg.ValidateTokenEstimate(inputEst + outputEst); err != nil {
-		return ReservePlan{}, err
+		if inputEst+outputEst > s.cfg.Limits.MaxTokenEstimate {
+			return ReservePlan{}, fmt.Errorf("%w: %v", ErrRequestTooLarge, err)
+		}
+		return ReservePlan{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
 	plan.InputEstimate = inputEst
 	plan.OutputEstimate = outputEst
@@ -209,10 +221,10 @@ func (s *Service) SettleFromUsage(ctx context.Context, reservation store.Reserva
 	_ = s.FinishExecution(ctx, reservation.ID)
 	metrics = overlayParsedServiceTier(metrics, parsed)
 	if hostUsage, ok := s.CapturedHostUsage(reservation.ID); ok {
-		return s.settleResolvedUsage(ctx, reservation, plan, hostUsage, "host_usage", "host_usage_callback", metrics)
+		return s.settleResolvedUsage(ctx, reservation, plan, hostUsage, "host_usage", "host_usage_callback", metrics, true)
 	}
 	if parsed.Found {
-		return s.settleResolvedUsage(ctx, reservation, plan, parsed.Usage, parsed.Source, fmt.Sprintf("format=%s source=%s", format, parsed.Source), metrics)
+		return s.settleResolvedUsage(ctx, reservation, plan, parsed.Usage, parsed.Source, fmt.Sprintf("format=%s source=%s", format, parsed.Source), metrics, false)
 	}
 	switch s.cfg.Settlement.MissingUsage {
 	case config.MissingUsageRelease:
@@ -221,18 +233,18 @@ func (s *Service) SettleFromUsage(ctx context.Context, reservation store.Reserva
 		return err
 	default:
 		if plan.Price.IsPerImage() {
-			return s.settleResolvedUsage(ctx, reservation, plan, money.TokenUsage{Images: plan.ImageCount}, "per_image", "missing_usage_settle_per_image", metrics)
+			return s.settleResolvedUsage(ctx, reservation, plan, money.TokenUsage{Images: plan.ImageCount}, "per_image", "missing_usage_settle_per_image", metrics, false)
 		}
 		return s.settleMissingUsage(ctx, reservation, plan, metrics)
 	}
 }
 
-func (s *Service) settleResolvedUsage(ctx context.Context, reservation store.Reservation, plan ReservePlan, usage money.TokenUsage, source, summary string, metrics store.UsageMetrics) error {
+func (s *Service) settleResolvedUsage(ctx context.Context, reservation store.Reservation, plan ReservePlan, usage money.TokenUsage, source, summary string, metrics store.UsageMetrics, usedHostUsage bool) error {
 	settlement, err := s.resolvedUsageSettlement(reservation, plan, usage, source, summary, metrics)
 	if err != nil {
 		return err
 	}
-	return s.settleWithAuth(ctx, settlement)
+	return s.settleWithAuth(ctx, settlement, usedHostUsage)
 }
 
 func (s *Service) resolvedUsageSettlement(reservation store.Reservation, plan ReservePlan, usage money.TokenUsage, source, summary string, metrics store.UsageMetrics) (store.Settlement, error) {
@@ -321,7 +333,7 @@ func (s *Service) settleMissingUsage(ctx context.Context, reservation store.Rese
 			return err
 		}
 		if pending.hasUsage && pending.hasAuth {
-			delete(s.authPending, reservation.ID)
+			s.retireCaptureLocked(reservation.ID)
 		}
 	} else {
 		if _, err := s.store.Settle(ctx, settlement); err != nil {
@@ -410,19 +422,131 @@ func (s *Service) priceForUsage(ctx context.Context, entry store.UsageEntry, usa
 	return money.SelectPrice(base, tiers, usage, serviceTier), nil
 }
 
-func (s *Service) settleWithAuth(ctx context.Context, settlement store.Settlement) error {
+// settleTestHooks lets tests interleave host usage with the settlement
+// handoff at its two race windows. It is nil in production.
+type settleTestHooks struct {
+	beforePrepare func(reservationID string)
+	beforeCommit  func(reservationID string)
+}
+
+var settleHooks settleTestHooks
+
+// settleWithAuth commits a settlement while handing the pending capture over
+// atomically. The capture is marked settling under the capture lock before the
+// ledger write and the ledger ID is published only after the row commits, so a
+// usage record arriving in between is held in the capture and applied to the
+// committed row here; it is never reported against a row that does not exist
+// yet, and never dropped when the capture is retired. A failed write rolls the
+// marker back. The lock is never held across the database write.
+// usedHostUsage tells whether settlement.Usage already came from the capture.
+func (s *Service) settleWithAuth(ctx context.Context, settlement store.Settlement, usedHostUsage bool) error {
 	if strings.TrimSpace(settlement.LedgerID) == "" {
 		settlement.LedgerID = store.NewID()
 	}
+	if hook := settleHooks.beforePrepare; hook != nil {
+		hook(settlement.ReservationID)
+	}
+	s.prepareSettlement(&settlement)
+	if hook := settleHooks.beforeCommit; hook != nil {
+		hook(settlement.ReservationID)
+	}
+	_, err := s.store.Settle(ctx, settlement)
+	correction := s.completeSettlement(settlement, err == nil, usedHostUsage)
+	if err != nil {
+		return err
+	}
+	s.applySettlementCorrection(ctx, settlement.LedgerID, correction)
+	return nil
+}
+
+// settlementCorrection is what the capture learned after the settlement
+// snapshot was taken and the committed row still lacks.
+type settlementCorrection struct {
+	usage         money.TokenUsage
+	tier          string
+	applyUsage    bool
+	auth          store.AuthIdentity
+	applyAuth     bool
+	executorType  string
+	applyExecutor bool
+	model         string
+	applyModel    bool
+}
+
+func (s *Service) prepareSettlement(settlement *store.Settlement) {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	s.ensureAuthPendingLocked()
+	s.pruneAuthPendingLocked(time.Now())
+	pending := s.authPending[settlement.ReservationID]
+	if pending == nil {
+		return
+	}
 	if strings.TrimSpace(settlement.ExecutorType) == "" {
-		settlement.ExecutorType = s.executorForSettlement(settlement.ReservationID)
+		settlement.ExecutorType = pending.executorType
 	}
 	if strings.TrimSpace(settlement.UpstreamResponseModel) == "" {
-		settlement.UpstreamResponseModel = s.upstreamResponseModelForSettlement(settlement.ReservationID)
+		settlement.UpstreamResponseModel = pending.upstreamResponseModel
 	}
-	settlement.Auth = s.AuthForSettlement(settlement.ReservationID, settlement.LedgerID)
-	_, err := s.store.Settle(ctx, settlement)
-	return err
+	if pending.hasAuth {
+		settlement.Auth = pending.auth
+	}
+	pending.settling = true
+}
+
+func (s *Service) completeSettlement(settlement store.Settlement, committed, usedHostUsage bool) settlementCorrection {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	pending := s.authPending[settlement.ReservationID]
+	if pending == nil {
+		return settlementCorrection{}
+	}
+	pending.settling = false
+	if !committed {
+		return settlementCorrection{}
+	}
+	var correction settlementCorrection
+	if pending.hasUsage && !usedHostUsage {
+		correction.usage, correction.tier, correction.applyUsage = pending.usage, pending.usageTier, true
+	}
+	if pending.hasAuth && pending.auth != settlement.Auth {
+		correction.auth, correction.applyAuth = pending.auth, true
+	}
+	if pending.executorType != "" && pending.executorType != settlement.ExecutorType {
+		correction.executorType, correction.applyExecutor = pending.executorType, true
+	}
+	if pending.upstreamModelFromHostUsage && pending.upstreamResponseModel != settlement.UpstreamResponseModel {
+		correction.model, correction.applyModel = pending.upstreamResponseModel, true
+	}
+	if pending.hasAuth && pending.hasUsage {
+		s.retireCaptureLocked(settlement.ReservationID)
+	} else {
+		pending.ledgerID = settlement.LedgerID
+	}
+	return correction
+}
+
+func (s *Service) applySettlementCorrection(ctx context.Context, ledgerID string, correction settlementCorrection) {
+	if correction.applyModel {
+		if err := s.store.UpdateUsageUpstreamResponseModel(ctx, ledgerID, correction.model); err != nil {
+			log.Printf("credit-manager: correct upstream model of %s: %v", ledgerID, err)
+		}
+	}
+	if correction.applyAuth {
+		if err := s.store.UpdateUsageAuth(ctx, ledgerID, correction.auth); err != nil {
+			log.Printf("credit-manager: correct auth of %s: %v", ledgerID, err)
+		}
+	}
+	if correction.applyExecutor {
+		if err := s.store.UpdateUsageExecutor(ctx, ledgerID, correction.executorType); err != nil {
+			log.Printf("credit-manager: correct executor of %s: %v", ledgerID, err)
+		}
+	}
+	if correction.applyUsage {
+		if err := s.ApplyHostUsageRecord(ctx, ledgerID, correction.usage, correction.tier); err != nil {
+			log.Printf("credit-manager: correct usage of %s: %v", ledgerID, err)
+		}
+	}
 }
 
 func tokensPerSecond(output int64, generationDuration *time.Duration) *float64 {

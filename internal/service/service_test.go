@@ -188,13 +188,15 @@ func TestSettleFromUsageBackfillsLateHostCallbackWithoutBlocking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	svc.TrackAuthCapture(reservation.ID, plan.Model)
+	svc.TrackBoundAuthCapture(reservation.ID, key.Principal, "trace-wait", plan.Model)
+	svc.BindSelection(reservation.ID, "sel-wait")
 	backfilled := make(chan error, 1)
 	go func() {
 		time.Sleep(600 * time.Millisecond)
 		usage := money.TokenUsage{Input: 9, Output: 3}
 		auth := store.AuthIdentity{AuthID: "auth-x", Provider: "xai", Label: "ops"}
-		ledgerID, ok := svc.ObserveHostUsageWithExecutor(time.Now(), auth, usage, "XAIExecutor", "grok-4.6")
+		match, ok := svc.ObserveHostUsage(HostUsageObservation{Principal: key.Principal, SelectionID: "sel-wait", TraceID: "trace-wait", RequestID: "u-wait", Auth: auth, Usage: usage, ExecutorType: "XAIExecutor", Model: "grok-4.6"})
+		ledgerID := match.LedgerID
 		if !ok || ledgerID == "" {
 			backfilled <- errors.New("late host usage was not linked to the fallback ledger")
 			return

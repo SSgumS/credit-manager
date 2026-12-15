@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/yuluo688/credit-manager/internal/config"
 	"github.com/yuluo688/credit-manager/internal/money"
@@ -23,7 +22,8 @@ func TestConfigureSameDatabaseSharesPendingAuthState(t *testing.T) {
 	current.Store(old)
 	t.Cleanup(Shutdown)
 
-	old.TrackAuthCapture("in-flight", "model-before-reconfigure")
+	old.TrackBoundAuthCapture("in-flight", "cmk:reconfigure", "trace-reconfigure", "model-before-reconfigure")
+	old.BindSelection("in-flight", "sel-reconfigure")
 	auth := store.AuthIdentity{Provider: "codex", AuthID: "auth-before-reconfigure"}
 	if err := old.AdmitAuth(ctx, "in-flight", auth); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestConfigureSameDatabaseSharesPendingAuthState(t *testing.T) {
 	if active != 1 {
 		t.Fatalf("active auth requests after reconfigure = %d, want 1", active)
 	}
-	next.ObserveHostUsageWithExecutor(time.Now(), auth, money.TokenUsage{Input: 7}, "codex", "model-before-reconfigure")
+	next.ObserveHostUsage(HostUsageObservation{Principal: "cmk:reconfigure", SelectionID: "sel-reconfigure", TraceID: "trace-reconfigure", RequestID: "u-reconfigure", Auth: auth, Usage: money.TokenUsage{Input: 7}, ExecutorType: "codex", Model: "model-before-reconfigure"})
 	usage, ok := next.CapturedHostUsage("in-flight")
 	if !ok || usage.Input != 7 {
 		t.Fatalf("late host usage was lost after reconfigure: %+v ok=%t", usage, ok)

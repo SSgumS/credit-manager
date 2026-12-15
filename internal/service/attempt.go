@@ -58,7 +58,7 @@ func (s *Service) SettleZeroCostAttempt(ctx context.Context, reservation store.R
 		Metrics:               metrics,
 		SettlementSummary:     summary,
 	}
-	return s.settleWithAuth(ctx, settlement)
+	return s.settleWithAuth(ctx, settlement, false)
 }
 
 // RecordRejectedAttempt records a pre-reserve rejection into usage_ledger with

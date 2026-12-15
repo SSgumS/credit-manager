@@ -36,28 +36,38 @@ func handleUsage(raw []byte) ([]byte, error) {
 		auth = enrichAuthIdentity(auth)
 	}
 	usage := usageFromHostRecord(record)
-	ledgerID, matched := svc.ObserveHostUsageWithExecutor(record.RequestedAt, auth, usage, record.ExecutorType, record.Model, record.Alias)
-	if matched && strings.TrimSpace(ledgerID) == "" {
+	// A usage record is attached only to the reservation it provably belongs to:
+	// same verified principal plus a scheduler selection or trace the plugin
+	// itself registered. The usage RequestID differs from the lifecycle request
+	// ID, so it only serves to recognise replays.
+	match, ok := svc.ObserveHostUsage(service.HostUsageObservation{
+		Principal:    record.APIKey,
+		SelectionID:  record.SelectionID,
+		TraceID:      record.TraceID,
+		RequestID:    record.RequestID,
+		Auth:         auth,
+		Usage:        usage,
+		ExecutorType: record.ExecutorType,
+		Model:        record.Model,
+		ServiceTier:  hostServiceTier(raw),
+	})
+	if !ok || strings.TrimSpace(match.LedgerID) == "" {
 		return okEnvelope(map[string]any{})
 	}
-	if strings.TrimSpace(ledgerID) == "" {
-		if entry, found, err := svc.Store().FindRecentFallback(context.Background(), []string{record.Model, record.Alias}, 15*time.Minute); err == nil && found {
-			ledgerID = entry.ID
+	ctx := context.Background()
+	if match.NewModel {
+		if upstreamModel := strings.TrimSpace(record.Model); upstreamModel != "" {
+			_ = svc.Store().UpdateUsageUpstreamResponseModel(ctx, match.LedgerID, upstreamModel)
 		}
 	}
-	if strings.TrimSpace(ledgerID) != "" {
-		if upstreamModel := strings.TrimSpace(record.Model); upstreamModel != "" {
-			_ = svc.Store().UpdateUsageUpstreamResponseModel(context.Background(), ledgerID, upstreamModel)
-		}
-		if !auth.Empty() {
-			_ = svc.Store().UpdateUsageAuth(context.Background(), ledgerID, auth)
-		}
-		if strings.TrimSpace(record.ExecutorType) != "" {
-			_ = svc.Store().UpdateUsageExecutor(context.Background(), ledgerID, record.ExecutorType)
-		}
-		if hostUsageFound(usage) {
-			_ = svc.ApplyHostUsageRecord(context.Background(), ledgerID, usage, hostServiceTier(raw))
-		}
+	if match.NewAuth {
+		_ = svc.Store().UpdateUsageAuth(ctx, match.LedgerID, auth)
+	}
+	if match.NewExecutor {
+		_ = svc.Store().UpdateUsageExecutor(ctx, match.LedgerID, record.ExecutorType)
+	}
+	if match.NewUsage && hostUsageFound(usage) {
+		_ = svc.ApplyHostUsageRecord(ctx, match.LedgerID, usage, hostServiceTier(raw))
 	}
 	return okEnvelope(map[string]any{})
 }

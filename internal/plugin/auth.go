@@ -3,7 +3,6 @@ package plugin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 
@@ -90,31 +89,26 @@ func interceptRequestAfterAuth(raw []byte) ([]byte, error) {
 	}
 	if err != nil {
 		// No attributable plugin key — cannot write usage_ledger.
-		return okEnvelope(quotaRejectResponse(http.StatusUnauthorized, err.Error()))
+		return okEnvelope(rejectionInterceptResponse(classifyIdentityError(err)))
 	}
 	modelName := firstNonEmpty(req.RequestedModel, req.Model)
 	plan, err := svc.BuildReservePlan(ctx, modelName, req.Body)
 	if err != nil {
-		if errors.Is(err, store.ErrModelDisabled) {
-			recordRejectedAttempt(ctx, svc, key, firstNonEmpty(modelName, "unknown"), "failed", service.SourceAttemptRejected, "model_disabled:"+err.Error())
-			return okEnvelope(modelDisabledRejectResponse(err.Error()))
-		}
-		recordRejectedAttempt(ctx, svc, key, firstNonEmpty(modelName, "unknown"), "failed", service.SourceAttemptRejected, "reserve_rejected:"+err.Error())
-		return okEnvelope(quotaRejectResponse(http.StatusPaymentRequired, err.Error()))
+		recordRejectedAttempt(ctx, svc, key, firstNonEmpty(modelName, "unknown"), "failed", service.SourceAttemptRejected, planRejectedSummary(err)+":"+err.Error())
+		return okEnvelope(rejectionInterceptResponse(classifyPlanError(err)))
 	}
 	reservation, err := svc.Reserve(ctx, key, plan, "")
 	if err != nil {
-		if errors.Is(err, store.ErrModelNotAllowed) {
-			recordRejectedAttempt(ctx, svc, key, plan.Model, "failed", service.SourceAttemptRejected, "model_not_allowed:"+err.Error())
-			return okEnvelope(modelNotAllowedRejectResponse(err.Error()))
-		}
-		recordRejectedAttempt(ctx, svc, key, plan.Model, "failed", service.SourceAttemptRejected, "limit_rejected:"+err.Error())
-		return okEnvelope(quotaRejectResponse(http.StatusTooManyRequests, err.Error()))
+		recordRejectedAttempt(ctx, svc, key, plan.Model, "failed", service.SourceAttemptRejected, rejectedSummaryPrefix(err)+":"+err.Error())
+		return okEnvelope(rejectionInterceptResponse(classifyAdmissionError(err)))
 	}
-	svc.TrackAuthCapture(reservation.ID, plan.Model, req.Model, req.RequestedModel)
+	svc.TrackBoundAuthCapture(reservation.ID, key.Principal, firstNonEmpty(req.TraceID, metadataString(req.Metadata, traceIDMetadataKey)), plan.Model, req.Model, req.RequestedModel)
+	// The image call is executed by the host itself, so no nested-call header
+	// exists; the selection the host recorded for this request is the link.
+	svc.BindSelection(reservation.ID, metadataString(req.Metadata, pluginapi.SelectionIDMetadataKey))
 	if err := svc.AdmitAuth(ctx, reservation.ID, authIdentityFromIntercept(req)); err != nil {
 		settleAttemptOrRelease(ctx, svc, reservation, plan.Model, "failed", service.SourceAttemptFailed, "auth_concurrency:"+err.Error())
-		return okEnvelope(quotaRejectResponse(http.StatusTooManyRequests, err.Error()))
+		return okEnvelope(rejectionInterceptResponse(classifyAdmissionError(err)))
 	}
 	imageHoldsMu.Lock()
 	// Image holds have no stream goroutine of their own. If the completion
@@ -189,47 +183,11 @@ func interceptModelDirectoryResponse(raw []byte) ([]byte, error) {
 	return okEnvelope(pluginapi.ResponseInterceptResponse{Body: filtered})
 }
 
-func modelNotAllowedRejectResponse(message string) pluginapi.RequestInterceptResponse {
-	body, _ := json.Marshal(map[string]any{
-		"error": map[string]any{"message": message, "type": "model_not_allowed", "code": "model_not_allowed"},
-	})
-	return pluginapi.RequestInterceptResponse{
-		Terminate:    true,
-		StatusCode:   http.StatusForbidden,
-		ResponseBody: body,
-	}
-}
-
-func modelDisabledRejectResponse(message string) pluginapi.RequestInterceptResponse {
-	body, _ := json.Marshal(map[string]any{
-		"error": map[string]any{"message": message, "type": "model_disabled", "code": "model_disabled"},
-	})
-	return pluginapi.RequestInterceptResponse{
-		Terminate:    true,
-		StatusCode:   http.StatusForbidden,
-		ResponseBody: body,
-	}
-}
-
 func authIdentityFromIntercept(req pluginapi.RequestInterceptRequest) store.AuthIdentity {
 	meta := req.Metadata
 	return store.AuthIdentity{
 		AuthID:    firstNonEmpty(metadataString(meta, "selected_auth_id"), metadataString(meta, "auth_id")),
 		AuthIndex: firstNonEmpty(metadataString(meta, "selected_auth_index"), metadataString(meta, "auth_index")),
 		Provider:  firstNonEmpty(metadataString(meta, "selected_auth_provider"), metadataString(meta, "auth_provider"), metadataString(meta, "provider")),
-	}
-}
-
-func quotaRejectResponse(status int, message string) pluginapi.RequestInterceptResponse {
-	if status <= 0 {
-		status = http.StatusForbidden
-	}
-	body, _ := json.Marshal(map[string]any{
-		"error": map[string]any{"message": message, "type": "insufficient_quota", "code": "limit_rejected"},
-	})
-	return pluginapi.RequestInterceptResponse{
-		Terminate:    true,
-		StatusCode:   status,
-		ResponseBody: body,
 	}
 }

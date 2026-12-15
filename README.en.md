@@ -41,6 +41,8 @@ For building from source and API examples, see [Build from Source and Detailed S
 
 ## What It Solves
 
+Client-visible refusals use typed JSON errors: 401 `invalid_api_key`, 403 `model_not_allowed` (also a model without pricing under the deny policy) / `model_disabled`, 429 `insufficient_quota` / `quota_exceeded` / `token_limit_exceeded` / `concurrency_limit_exceeded`, 413 `request_too_large`; invalid requests (for example a missing model) are 400 `invalid_request_error`; a provider's JSON error body and genuine status pass through, while unstructured transport errors and internal failures become a generic 500 `internal_server_error` (the cause is only logged). Requests rejected by CPA's own key authentication keep CPA's `{"error":"..."}` 401 body.
+
 At high concurrency, a host's upstream credentials, frontend `api-keys`, and usage callbacks may not reliably identify the same caller. This plugin ties identity, reservation, and settlement to the same `tk-...` Key:
 
 - Configure independent total, daily, weekly, monthly, concurrency, model-access, and expiry policies for every Key.
@@ -248,7 +250,7 @@ Text prices are integer **micro-USD per 1M Tokens**. Image-only models use `bill
 
 `tiers` overlay the base price. A `context` tier activates when actual input tokens reach `threshold`; a `service` tier activates from response `service_tier`. Reservation uses only a request-visible service tier and never applies a context tier from a rough Token estimate.
 
-When a text request never yields usable usage, the default does not charge its `max_tokens` estimate: it records zero and can later be repriced from an official host usage callback. Image-only traffic without usage settles from the reserved image count. Set `settlement.missing_usage: release` to release the hold without a charge.
+When a text request never yields usable usage, the default does not charge its `max_tokens` estimate: it records zero and can later be repriced from an official host usage callback. A callback is attached only to the reservation it provably belongs to: the same verified `cmk:<kid>` principal plus the scheduler selection (or a unique trace ID with tokens, only for reservations that have no bound selection) that this plugin registered for that request. Model names, timing, or a single pending request never match, and replays, late duplicates of finished requests, and ambiguous callbacks are ignored (consumed identifiers are remembered for a bounded time). Image-only traffic without usage settles from the reserved image count. Set `settlement.missing_usage: release` to release the hold without a charge.
 
 ## Management API
 

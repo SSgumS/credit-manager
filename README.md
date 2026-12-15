@@ -41,6 +41,8 @@
 
 ## 它解决什么问题
 
+面向客户端的拒绝使用带类型的 JSON 错误：401 `invalid_api_key`，403 `model_not_allowed`（deny 策略下无定价的模型同样返回此码）/ `model_disabled`，429 `insufficient_quota` / `quota_exceeded` / `token_limit_exceeded` / `concurrency_limit_exceeded`，413 `request_too_large`；无效请求（如缺少模型）返回 400 `invalid_request_error`；上游的 JSON 错误体与真实状态码原样透传，而无结构的传输错误和内部故障统一为通用 500 `internal_server_error`（原因只写日志）。被 CPA 自身 Key 认证拒绝的请求保持 CPA 的 `{"error":"..."}` 401 响应体。
+
 宿主的上游认证、前端 `api-keys` 与 usage 回调在高并发下未必能稳定关联到同一个调用方。此插件将身份、预占和结算绑定到同一个 `tk-...` Key：
 
 - 为每个 Key 分别配置总、日、周、月消费额度、最大并发、模型访问范围和过期时间。
@@ -248,7 +250,7 @@ curl -sS "http://127.0.0.1:8317/v1/chat/completions" \
 
 `tiers` 可在默认价格上叠加：`context` 档位依据实际输入 Token 达到的 `threshold` 生效，`service` 档位依据响应的 `service_tier` 生效。预占只使用请求中可识别的 service 档位，不会用粗略 Token 估算套用上下文档位。
 
-文本请求若始终没有可用 usage，默认不按 `max_tokens` 扣费，先记为 0，后续收到宿主的官方 usage 回调后再补记。纯出图在缺 usage 时按预占图数结算。设置 `settlement.missing_usage: release` 可直接释放预占而不记账。
+文本请求若始终没有可用 usage，默认不按 `max_tokens` 扣费，先记为 0，后续收到宿主的官方 usage 回调后再补记。回调只会绑定到可证明属于它的预占：同一已验证的 `cmk:<kid>` 主体，加上本插件为该请求登记的调度 selection（或带 token 的唯一 trace ID，仅限没有已绑定 selection 的预占）。仅凭模型名、时间邻近或唯一待处理请求都不会匹配，重放、已结束请求的迟到重复回调以及有歧义的回调都会被忽略（已消耗的标识会在有限时间内保留）。纯出图在缺 usage 时按预占图数结算。设置 `settlement.missing_usage: release` 可直接释放预占而不记账。
 
 ## 管理 API
 

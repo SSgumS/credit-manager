@@ -933,41 +933,6 @@ func TestUsageExecutorIsPersistedAndBackfilled(t *testing.T) {
 	}
 }
 
-func TestFindRecentFallbackIncludesAuth(t *testing.T) {
-	ctx := context.Background()
-	st := newTestStore(t)
-	defer st.Close()
-	key := newTestKey(t, ctx, st, PluginKeySpec{QuotaMicroUSD: 10_000})
-	reservation, err := st.Reserve(ctx, reserveRequest(key, "fallback-auth", 1_000))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	if _, err := st.Settle(ctx, Settlement{
-		ReservationID: reservation.ID,
-		Model:         "grok-4.6",
-		Usage:         money.TokenUsage{Input: 10, Output: 2},
-		CostMicroUSD:  1,
-		Source:        "reserved_fallback",
-	}); err != nil {
-		t.Fatalf("settle: %v", err)
-	}
-	entry, found, err := st.FindRecentFallback(ctx, []string{"grok-4.6"}, time.Minute)
-	if err != nil || !found || entry.Model != "grok-4.6" || !entry.Auth.Empty() {
-		t.Fatalf("find = (%#v, %v, %v)", entry, found, err)
-	}
-	if err := st.UpdateUsageAuth(ctx, entry.ID, AuthIdentity{AuthID: "auth-1", Provider: "xai", Label: "ops"}); err != nil {
-		t.Fatalf("update auth: %v", err)
-	}
-	entry, found, err = st.FindRecentFallback(ctx, []string{"grok-4.6"}, time.Minute)
-	if err != nil || !found || entry.Auth.AuthID != "auth-1" {
-		t.Fatalf("find after auth = (%#v, %v, %v)", entry, found, err)
-	}
-	entry, found, err = st.FindRecentFallback(ctx, []string{"grok-4.6-build"}, time.Minute)
-	if err != nil || !found || entry.Model != "grok-4.6" {
-		t.Fatalf("find by build suffix = (%#v, %v, %v)", entry, found, err)
-	}
-}
-
 func TestAuthQuotaSnapshotMigrationAndPersistence(t *testing.T) {
 	ctx := context.Background()
 	st := newTestStore(t)
