@@ -62,6 +62,7 @@ type Service struct {
 	directorySyncer    ModelDirectorySyncer
 	directoryIDsMu     sync.Mutex
 	lastDirectoryIDs   []string
+	quotaBounds        *quotaBoundsMemo
 }
 
 // authMutex is copy-safe because it shares its underlying lock. A same-store
@@ -122,7 +123,7 @@ func Open(ctx context.Context, cfg config.Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	svc := &Service{cfg: cfg, peppers: peppers, store: st, authPending: make(map[string]*pendingAuthCapture), warmupHolds: make(map[string]store.AuthIdentity)}
+	svc := &Service{cfg: cfg, peppers: peppers, store: st, authPending: make(map[string]*pendingAuthCapture), warmupHolds: make(map[string]store.AuthIdentity), quotaBounds: newQuotaBoundsMemo(st.AuthQuotaRequestBounds, st.AuthQuotaHistoryGeneration, quotaBoundsMemoCapacity)}
 	svc.authMu.init()
 	svc.authCond = sync.NewCond(&svc.authMu)
 	if err := svc.ensureBootstrap(ctx); err != nil {
@@ -231,7 +232,7 @@ func Configure(ctx context.Context, rawYAML []byte) error {
 		// Keep the locked SQLite writer. Opening a second handle deadlocks on *.db.lock.
 		old.authMu.Lock()
 		old.ensureAuthPendingLocked()
-		next := &Service{cfg: cfg, peppers: peppers, store: old.store, authCond: old.authCond, authPending: old.authPending, tombstones: old.tombstones, warmupHolds: old.warmupHolds}
+		next := &Service{cfg: cfg, peppers: peppers, store: old.store, authCond: old.authCond, authPending: old.authPending, tombstones: old.tombstones, warmupHolds: old.warmupHolds, quotaBounds: old.quotaBounds}
 		next.authMu.shared = old.authMu.shared
 		old.authMu.Unlock()
 		next.SetAuthQuotaSource(old.authQuotaSourceValue())
@@ -264,7 +265,7 @@ func Configure(ctx context.Context, rawYAML []byte) error {
 	if err != nil {
 		return err
 	}
-	svc := &Service{cfg: cfg, peppers: peppers, store: st, authPending: make(map[string]*pendingAuthCapture), warmupHolds: make(map[string]store.AuthIdentity)}
+	svc := &Service{cfg: cfg, peppers: peppers, store: st, authPending: make(map[string]*pendingAuthCapture), warmupHolds: make(map[string]store.AuthIdentity), quotaBounds: newQuotaBoundsMemo(st.AuthQuotaRequestBounds, st.AuthQuotaHistoryGeneration, quotaBoundsMemoCapacity)}
 	svc.authMu.init()
 	svc.authCond = sync.NewCond(&svc.authMu)
 	if err := svc.ensureBootstrap(ctx); err != nil {

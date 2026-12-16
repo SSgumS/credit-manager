@@ -382,11 +382,18 @@ func (s *Service) applyQuotaWindowHistory(ctx context.Context, item *AuthQuotaOv
 			current[id] = append(current[id], w)
 		}
 	}
+	// The generation is read before any probe so a memoized answer cannot outlive
+	// a historical correction committed after the probes began.
+	generation, genErr := s.quotaBounds.generation(ctx)
+	if genErr != nil {
+		generation = -1
+	}
 	probe := func(from, to time.Time) (time.Time, time.Time, bool) {
 		if !to.After(from) {
 			return time.Time{}, time.Time{}, false
 		}
-		f, l, ok, err := s.store.AuthQuotaRequestBounds(ctx, item.Provider, item.AuthID, item.AuthIndex, from, to)
+		query := quotaBoundsQuery{provider: item.Provider, authID: item.AuthID, authIndex: item.AuthIndex, from: from, to: to}
+		f, l, ok, err := s.quotaBounds.bounds(ctx, query, generation, now)
 		return f, l, ok && err == nil
 	}
 	ids := make([]string, 0, len(templates))
@@ -535,4 +542,85 @@ func quotaTemplateRecent(w AuthQuotaWindow, now time.Time) bool {
 		grace = time.Duration(*w.DurationSeconds) * time.Second
 	}
 	return w.ResetsAt.Add(grace).After(now)
+}
+
+// quotaBoundsMemoCapacity caps the memo at this many entries; the oldest entry is
+// evicted first (FIFO). The cap bounds entry count, not bytes.
+const quotaBoundsMemoCapacity = 16384
+
+// quotaBoundsLoader reads the first and last ledger request in [from, to).
+type quotaBoundsLoader func(ctx context.Context, provider, authID, authIndex string, from, to time.Time) (first, last time.Time, ok bool, err error)
+
+type quotaBoundsQuery struct {
+	provider, authID, authIndex string
+	from, to                    time.Time
+}
+
+type quotaBoundsKey struct {
+	generation                  int64
+	provider, authID, authIndex string
+	fromMS, toMS                int64
+}
+
+type quotaBoundsResult struct {
+	first, last time.Time
+	ok          bool
+}
+
+// quotaBoundsMemo caches ledger request bounds for ranges that ended before the
+// store's stable age. Such ranges are immutable except through historical
+// corrections, which advance the store generation and so miss every older entry.
+// Recent ranges and probe errors bypass the memo entirely.
+type quotaBoundsMemo struct {
+	load       quotaBoundsLoader
+	generation func(context.Context) (int64, error)
+	capacity   int
+	mu         sync.Mutex
+	entries    map[quotaBoundsKey]quotaBoundsResult
+	ring       []quotaBoundsKey
+	next       int
+}
+
+func newQuotaBoundsMemo(load quotaBoundsLoader, generation func(context.Context) (int64, error), capacity int) *quotaBoundsMemo {
+	return &quotaBoundsMemo{load: load, generation: generation, capacity: capacity, entries: make(map[quotaBoundsKey]quotaBoundsResult)}
+}
+
+// bounds answers one ledger probe. A negative generation means it could not be
+// read, so the call goes straight to the store.
+func (m *quotaBoundsMemo) bounds(ctx context.Context, q quotaBoundsQuery, generation int64, now time.Time) (time.Time, time.Time, bool, error) {
+	if m.capacity <= 0 || generation < 0 || !q.to.Before(now.Add(-store.AuthQuotaHistoryStableAge)) {
+		return m.load(ctx, q.provider, q.authID, q.authIndex, q.from, q.to)
+	}
+	key := quotaBoundsKey{generation: generation, provider: q.provider, authID: q.authID, authIndex: q.authIndex,
+		fromMS: q.from.UnixMilli(), toMS: q.to.UnixMilli()}
+	m.mu.Lock()
+	if cached, ok := m.entries[key]; ok {
+		m.mu.Unlock()
+		return cached.first, cached.last, cached.ok, nil
+	}
+	m.mu.Unlock()
+	first, last, ok, err := m.load(ctx, q.provider, q.authID, q.authIndex, q.from, q.to)
+	if err != nil {
+		return time.Time{}, time.Time{}, false, err
+	}
+	m.mu.Lock()
+	m.remember(key, quotaBoundsResult{first: first, last: last, ok: ok})
+	m.mu.Unlock()
+	return first, last, ok, nil
+}
+
+// remember inserts under m.mu, evicting the oldest entry once the ring is full.
+func (m *quotaBoundsMemo) remember(key quotaBoundsKey, result quotaBoundsResult) {
+	if _, exists := m.entries[key]; exists {
+		m.entries[key] = result
+		return
+	}
+	if len(m.ring) < m.capacity {
+		m.ring = append(m.ring, key)
+	} else {
+		delete(m.entries, m.ring[m.next])
+		m.ring[m.next] = key
+		m.next = (m.next + 1) % m.capacity
+	}
+	m.entries[key] = result
 }

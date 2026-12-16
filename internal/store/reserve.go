@@ -389,8 +389,7 @@ func (s *Store) ReleaseStaleReservations(ctx context.Context, olderThan time.Tim
 		return 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM reservations
-		WHERE status = 'held' AND updated_at_unix_ms < ?`, olderThan.UTC().UnixMilli())
+	rows, err := tx.QueryContext(ctx, staleHeldReservationsQuery, olderThan.UTC().UnixMilli())
 	if err != nil {
 		return 0, fmt.Errorf("list stale reservations: %w", err)
 	}
@@ -444,9 +443,13 @@ func (s *Store) ReleaseStaleReservations(ctx context.Context, olderThan time.Tim
 // concurrency index. Live requests heartbeat at least once a minute, so a
 // fresh updated_at keeps them.
 func (s *Store) ReleaseAbandonedFinishedReservations(ctx context.Context, quietBefore time.Time) ([]string, error) {
-	return s.releaseQuietHolds(ctx, `SELECT id, execution_finished_at_unix_ms IS NOT NULL
-		FROM reservations WHERE status = 'held' AND updated_at_unix_ms < ?`, []any{quietBefore.UTC().UnixMilli()})
+	return s.releaseQuietHolds(ctx, quietHeldReservationsQuery, []any{quietBefore.UTC().UnixMilli()})
 }
+
+const (
+	staleHeldReservationsQuery = `SELECT id FROM reservations WHERE status = 'held' AND updated_at_unix_ms < ?`
+	quietHeldReservationsQuery = `SELECT id, execution_finished_at_unix_ms IS NOT NULL FROM reservations WHERE status = 'held' AND updated_at_unix_ms < ?`
+)
 
 // ReleaseAllHeldReservations releases every financial hold. It is only safe
 // when this process has no in-flight request, such as during startup after

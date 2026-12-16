@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/yuluo688/credit-manager/internal/service"
-	"github.com/yuluo688/credit-manager/internal/store"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -31,7 +30,7 @@ func getOverview(ctx context.Context, svc *service.Service, query map[string][]s
 	if err != nil {
 		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}
-	usedModels, err := svc.Store().SummarizeUsageByModelFiltered(ctx, store.UsageFilter{})
+	usedModels, err := svc.Store().SummarizeAllUsageByModel(ctx)
 	if err != nil {
 		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}

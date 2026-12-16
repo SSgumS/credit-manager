@@ -268,3 +268,41 @@ func msTime(v sql.NullInt64) *time.Time {
 	t := time.UnixMilli(v.Int64).UTC()
 	return &t
 }
+
+// AuthQuotaHistoryStableAge is how old a ledger row must be before history
+// probes over its time range are treated as immutable. Probes ending before
+// now minus this age may be memoized; the generation triggers use the same age.
+const AuthQuotaHistoryStableAge = 24 * time.Hour
+
+// AuthQuotaHistoryGeneration returns the correction generation. It advances in the
+// writing transaction whenever a ledger row inserted, updated, or deleted at or
+// before the stable age changes, so a probe result keyed by it cannot survive a
+// historical correction.
+func (s *Store) AuthQuotaHistoryGeneration(ctx context.Context) (int64, error) {
+	var generation int64
+	if err := s.db.QueryRowContext(ctx, `SELECT generation FROM usage_history_generation WHERE id = 1`).Scan(&generation); err != nil {
+		return 0, fmt.Errorf("read auth quota history generation: %w", err)
+	}
+	return generation, nil
+}
+
+// authQuotaHistoryGenerationStatements create the correction generation and its
+// triggers. A row at or past the stable age is outside the cutoff, so an
+// unrelated write never invalidates memoized history.
+func authQuotaHistoryGenerationStatements() []string {
+	cutoff := fmt.Sprintf("(unixepoch('subsec') * 1000 - %d)", AuthQuotaHistoryStableAge.Milliseconds())
+	bump := "UPDATE usage_history_generation SET generation = generation + 1 WHERE id = 1;"
+	return []string{
+		`CREATE TABLE IF NOT EXISTS usage_history_generation (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			generation INTEGER NOT NULL
+		)`,
+		`INSERT OR IGNORE INTO usage_history_generation(id, generation) VALUES (1, 0)`,
+		"CREATE TRIGGER usage_ledger_history_generation_insert AFTER INSERT ON usage_ledger WHEN NEW.created_at_unix_ms < " +
+			cutoff + " BEGIN " + bump + " END",
+		"CREATE TRIGGER usage_ledger_history_generation_update AFTER UPDATE ON usage_ledger WHEN OLD.created_at_unix_ms < " +
+			cutoff + " OR NEW.created_at_unix_ms < " + cutoff + " BEGIN " + bump + " END",
+		"CREATE TRIGGER usage_ledger_history_generation_delete AFTER DELETE ON usage_ledger WHEN OLD.created_at_unix_ms < " +
+			cutoff + " BEGIN " + bump + " END",
+	}
+}

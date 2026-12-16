@@ -501,6 +501,27 @@ var migrations = []migration{
 			`ALTER TABLE plugin_keys ADD COLUMN plan_auth_provider TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE plugin_keys ADD COLUMN plan_auth_id TEXT NOT NULL DEFAULT ''`,
 		},
+	},
+	{
+		version: 34,
+		name:    "ledger read-path indexes",
+		up: []string{
+			`CREATE INDEX IF NOT EXISTS usage_ledger_unattributed_index_created_idx
+				ON usage_ledger(auth_index, created_at_unix_ms) WHERE COALESCE(auth_id, '') = ''`,
+			`CREATE INDEX IF NOT EXISTS usage_ledger_created_idx ON usage_ledger(created_at_unix_ms DESC)`,
+			`CREATE INDEX IF NOT EXISTS usage_ledger_model_tps_idx ON usage_ledger(model, tokens_per_second) WHERE tokens_per_second > 0`,
+			`CREATE INDEX IF NOT EXISTS reservations_held_updated_idx ON reservations(updated_at_unix_ms) WHERE status = 'held'`,
+		},
+	},
+	{
+		version: 35,
+		name:    "usage rollups for unfiltered dashboard summaries",
+		up:      usageRollupMigrationStatements(),
+	},
+	{
+		version: 36,
+		name:    "auth quota history generation",
+		up:      authQuotaHistoryGenerationStatements(),
 	}}
 
 // Migrate applies every pending migration transactionally.
