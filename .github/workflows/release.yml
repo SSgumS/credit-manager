@@ -9,32 +9,36 @@ permissions:
   contents: write
 
 jobs:
+  targets:
+    name: Select release targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Filter before matrix expansion so beta releases never queue for macOS runners.
+          matrix=$(jq -cn --arg tag "$GITHUB_REF_NAME" '
+            [
+              {runner:"ubuntu-latest",    goos:"linux",   goarch:"amd64", library:"credit-manager.so"},
+              {runner:"ubuntu-24.04-arm", goos:"linux",   goarch:"arm64", library:"credit-manager.so"},
+              {runner:"macos-15-intel",   goos:"darwin",  goarch:"amd64", library:"credit-manager.dylib"},
+              {runner:"macos-15",         goos:"darwin",  goarch:"arm64", library:"credit-manager.dylib"},
+              {runner:"windows-latest",   goos:"windows", goarch:"amd64", library:"credit-manager.dll"}
+            ]
+            | if $tag | test("^v[0-9]+[.][0-9]+[.][0-9]+-beta([0-9.+-]|$)"; "i")
+              then map(select(.goos != "darwin")) else . end
+            | {include: .}')
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: targets
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            goos: linux
-            goarch: amd64
-            library: credit-manager.so
-          - runner: ubuntu-24.04-arm
-            goos: linux
-            goarch: arm64
-            library: credit-manager.so
-          - runner: macos-15-intel
-            goos: darwin
-            goarch: amd64
-            library: credit-manager.dylib
-          - runner: macos-15
-            goos: darwin
-            goarch: arm64
-            library: credit-manager.dylib
-          - runner: windows-latest
-            goos: windows
-            goarch: amd64
-            library: credit-manager.dll
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -86,7 +90,7 @@ jobs:
 
   release:
     name: Package and publish release
-    needs: build
+    needs: [targets, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -94,23 +98,20 @@ jobs:
           path: artifacts
       - name: Package CPA plugin store assets
         shell: bash
+        env:
+          BUILD_MATRIX: ${{ needs.targets.outputs.matrix }}
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           test -n "$version"
           mkdir -p release
-          while IFS=':' read -r goos goarch library; do
+          targets=$(jq -er '.include[] | [.goos, .goarch, .library] | @tsv' <<< "$BUILD_MATRIX")
+          while IFS=$'\t' read -r goos goarch library; do
             source="artifacts/plugin-${goos}-${goarch}/${library}"
             archive="credit-manager_${version}_${goos}_${goarch}.zip"
             test -s "$source"
             zip -j "release/$archive" "$source"
-          done <<'TARGETS'
-          linux:amd64:credit-manager.so
-          linux:arm64:credit-manager.so
-          darwin:amd64:credit-manager.dylib
-          darwin:arm64:credit-manager.dylib
-          windows:amd64:credit-manager.dll
-          TARGETS
+          done <<< "$targets"
           (
             cd release
             sha256sum *.zip > checksums.txt

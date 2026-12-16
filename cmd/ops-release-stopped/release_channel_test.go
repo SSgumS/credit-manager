@@ -10,6 +10,70 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestReleaseTargetsSkipDarwinOnlyForBeta(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct{ ID, Run string } `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(content, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	for _, step := range workflow.Jobs["targets"].Steps {
+		if step.ID == "matrix" {
+			script = step.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("missing tag-aware release matrix")
+	}
+	for _, tc := range []struct {
+		tag  string
+		beta bool
+	}{
+		{"v1.10.2-beta02", true}, {"v1.9.6-beta.1", true},
+		{"v1.10.2", false}, {"v2.0.0-rc1", false},
+	} {
+		t.Run(tc.tag, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "github_output")
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Env = append(os.Environ(), "GITHUB_REF_NAME="+tc.tag, "GITHUB_OUTPUT="+out)
+			if log, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("select targets: %v\n%s", err, log)
+			}
+			raw, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var matrix struct {
+				Include []struct{ Goos, Goarch, Runner string }
+			}
+			if err := yaml.Unmarshal([]byte(strings.TrimPrefix(string(raw), "matrix=")), &matrix); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]bool{"linux/amd64": true, "linux/arm64": true, "windows/amd64": true}
+			if !tc.beta {
+				want["darwin/amd64"], want["darwin/arm64"] = true, true
+			}
+			for _, target := range matrix.Include {
+				key := target.Goos + "/" + target.Goarch
+				if !want[key] || target.Runner == "" || (tc.beta && strings.HasPrefix(target.Runner, "macos-")) {
+					t.Fatalf("unexpected target: %+v", target)
+				}
+				delete(want, key)
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing targets: %v", want)
+			}
+		})
+	}
+}
+
 // TestReleaseChannelClassifiesPrerelease pins the publish contract: a tag with
 // any suffix (beta/rc) must publish as a GitHub prerelease outside the Latest
 // channel, and only a clean vX.Y.Z tag may become Latest. Regression coverage
