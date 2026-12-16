@@ -250,7 +250,9 @@ func (s *Store) GetUsage(ctx context.Context, ledgerID string) (UsageEntry, erro
 	return entries[0], nil
 }
 
-func (s *Store) ListUsage(ctx context.Context, filter UsageFilter) ([]UsageEntry, error) {
+// usageListQuery builds the ListUsage statement and its arguments. The default
+// ordering is served by usage_ledger_created_idx, so the filter must not add a sort.
+func usageListQuery(filter UsageFilter) (string, []any) {
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 100
@@ -270,8 +272,13 @@ func (s *Store) ListUsage(ctx context.Context, filter UsageFilter) ([]UsageEntry
 	if where != "" {
 		query += ` WHERE ` + where
 	}
-	query += ` ORDER BY u.created_at_unix_ms DESC LIMIT ? OFFSET ?`
+	query += ` ORDER BY u.created_at_unix_ms DESC, u.rowid ASC LIMIT ? OFFSET ?`
 	args = append(args, limit, max(filter.Offset, 0))
+	return query, args
+}
+
+func (s *Store) ListUsage(ctx context.Context, filter UsageFilter) ([]UsageEntry, error) {
+	query, args := usageListQuery(filter)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -632,7 +639,7 @@ func (s *Store) SummarizeUsageByModelFiltered(ctx context.Context, filter UsageF
 	COALESCE(SUM(` + usageReportedTotalSQL("u.") + `), 0),
 	COALESCE(SUM(u.cache_read_tokens), 0),
 	AVG(CASE WHEN u.tokens_per_second IS NOT NULL AND u.tokens_per_second > 0 THEN u.tokens_per_second END),
-	COALESCE(SUM(` + usageCacheRelatedSQL + `), 0),
+	COALESCE(SUM(` + usageCacheRelatedSQL("u.") + `), 0),
 	COALESCE(SUM(CASE WHEN u.tokens_per_second > 0 THEN u.tokens_per_second ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN u.tokens_per_second > 0 THEN 1 ELSE 0 END), 0)
 FROM usage_ledger u`
@@ -673,12 +680,10 @@ func usageAuthAccountSQL(prefix string) string {
 // ListUsedAuths returns one entry per canonical account. AuthAccount carries
 // the key to filter on; AuthID mirrors it for older clients.
 func (s *Store) ListUsedAuths(ctx context.Context) ([]UsageAuthSummary, error) {
-	account := usageAuthAccountSQL("")
 	rows, err := s.db.QueryContext(ctx, `
 SELECT account, COALESCE(MAX(NULLIF(auth_index, '')), ''), COALESCE(MAX(NULLIF(auth_provider, '')), ''),
 	COALESCE(MAX(NULLIF(auth_name, '')), ''), COALESCE(MAX(NULLIF(auth_label, '')), ''), COALESCE(MAX(NULLIF(auth_email, '')), '')
-FROM (SELECT *, `+account+` AS account FROM usage_ledger
-	WHERE COALESCE(TRIM(auth_id), '') != '' OR COALESCE(TRIM(auth_index), '') != '' OR COALESCE(TRIM(auth_name), '') != '')
+FROM usage_auth_catalog
 GROUP BY account
 ORDER BY 5 COLLATE NOCASE, 6 COLLATE NOCASE, 4 COLLATE NOCASE, 1 COLLATE NOCASE`)
 	if err != nil {
@@ -758,7 +763,7 @@ func (s *Store) SummarizeUsageHourlyBuckets(ctx context.Context, filter UsageFil
 		offsetMinutes = 0
 	}
 	offsetMS := int64(offsetMinutes) * 60000
-	cacheRelated := usageCacheRelatedSQL
+	cacheRelated := usageCacheRelatedSQL("u.")
 	query := `SELECT ((u.created_at_unix_ms + ?) / 3600000) AS bucket, COUNT(1),
 		COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0), COALESCE(SUM(u.cached_tokens), 0),
 		COALESCE(SUM(u.cache_read_tokens), 0), COALESCE(SUM(u.cache_creation_tokens), 0),
@@ -790,5 +795,40 @@ func (s *Store) SummarizeUsageHourlyBuckets(ctx context.Context, filter UsageFil
 	return out, rows.Err()
 }
 
-// usageCacheRelatedSQL mirrors console.js usageCacheRelated for alias "u".
-const usageCacheRelatedSQL = "CASE WHEN u.input_tokens > 0 THEN u.input_tokens ELSE (CASE WHEN u.cache_read_tokens > 0 THEN u.cache_read_tokens ELSE u.cached_tokens END) + u.cache_creation_tokens END"
+// usageCacheRelatedSQL mirrors console.js usageCacheRelated for the given column
+// prefix ("u." in queries, "NEW."/"OLD." in rollup triggers).
+func usageCacheRelatedSQL(prefix string) string {
+	return "CASE WHEN " + prefix + "input_tokens > 0 THEN " + prefix + "input_tokens ELSE (CASE WHEN " +
+		prefix + "cache_read_tokens > 0 THEN " + prefix + "cache_read_tokens ELSE " + prefix + "cached_tokens END) + " +
+		prefix + "cache_creation_tokens END"
+}
+
+// SummarizeAllUsageByModel returns the unfiltered per-model summary from the
+// usage_model_rollup table maintained by triggers. Ordering matches
+// SummarizeUsageByModelFiltered, with model as a deterministic final tiebreak.
+func (s *Store) SummarizeAllUsageByModel(ctx context.Context) ([]UsageModelSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT model, request_count, cost_micro_usd, input_tokens, output_tokens,
+		total_tokens, cache_read_tokens,
+		CASE WHEN tps_count > 0 THEN tps_sum / tps_count END,
+		cache_related_tokens, tps_sum, tps_count
+	FROM usage_model_rollup
+	ORDER BY cost_micro_usd DESC, request_count DESC, model ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("summarize all usage by model: %w", err)
+	}
+	defer rows.Close()
+	var out []UsageModelSummary
+	for rows.Next() {
+		var item UsageModelSummary
+		var avgTPS sql.NullFloat64
+		if err := rows.Scan(&item.Model, &item.RequestCount, &item.CostMicroUSD, &item.InputTokens, &item.OutputTokens, &item.TotalTokens, &item.CacheReadTokens, &avgTPS, &item.CacheRelatedTokens, &item.TPSSum, &item.TPSCount); err != nil {
+			return nil, err
+		}
+		if avgTPS.Valid {
+			value := avgTPS.Float64
+			item.AvgTokensPerSecond = &value
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}

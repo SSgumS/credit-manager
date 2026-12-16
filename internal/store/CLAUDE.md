@@ -14,6 +14,7 @@ SQLite persistence layer: keys, ledger, pricing, quotas, and the effective-prici
 | `keys.go` | Key records and lifecycle | Changing key storage |
 | `callers.go` | Caller (key owner) records | Changing caller storage |
 | `usage.go` | Usage ledger writes and queries | Changing the ledger |
+| `usage_rollups.go` | Trigger-maintained rollups behind unfiltered per-model and per-account summaries | Changing rollups or ledger write paths |
 | `attempt.go`, `execution.go`, `reserve.go`, `settle.go` | Request lifecycle: attempt, execution, reserve, settle | Changing settlement |
 | `auth_quota.go`, `auth_quota_history.go` | OAuth quota windows and history | Changing quota storage |
 | `auth_warmup.go`, `auth_warmup_settings.go` | Warmup state and settings | Changing warmup |
