@@ -202,6 +202,14 @@ func TestConsoleExposesCPANativeRoutingControls(t *testing.T) {
 	}
 }
 
+func TestConsoleRoutingSyncRefreshesVisibleSelection(t *testing.T) {
+	_, syncBody, found := strings.Cut(string(consolePage().Body), "function syncAuthRoutingNativeControls() {")
+	syncBody, _, _ = strings.Cut(syncBody, "\n  }")
+	if !found || !strings.Contains(syncBody, "refreshCustomControl(select)") {
+		t.Fatal("restoring the routing strategy must also refresh the visible label and highlighted option")
+	}
+}
+
 func TestConsoleAuthQuotasPaintWithTheirTab(t *testing.T) {
 	page := string(consolePage().Body)
 	for _, text := range []string{

@@ -6765,6 +6765,7 @@
   }
   function syncAuthRoutingNativeControls() {
     const select = $('authQuotaRoutingStrategy');
+    if (select) refreshCustomControl(select);
     const native = !!select && select.value === 'cpa-native';
     const note = $('authRoutingNativeNote');
     if (note) note.hidden = !native;
