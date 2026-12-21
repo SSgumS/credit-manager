@@ -1113,6 +1113,14 @@
     return base ? (base + p) : p;
   }
 
+  // Built-in host management routes live under /v8/management; plugin-declared
+  // routes (credit-manager/*) stay on /v0/management through managementURL.
+  function managementV8URL(path) {
+    const base = apiBase();
+    const p = '/v8/management/' + String(path || '').replace(/^\/+/, '');
+    return base ? (base + p) : p;
+  }
+
   function hostURL(path) {
     const base = apiBase();
     const p = '/' + String(path || '').replace(/^\/+/, '');
@@ -1145,12 +1153,12 @@
     return data;
   }
 
-  // Host management routes (/v0/management/*) use the remote-management secret,
-  // not client API keys. Prefer this path for model discovery.
+  // Built-in host management routes (/v8/management/*) use the remote-management
+  // secret, not client API keys. Prefer this path for model discovery.
   async function hostManagementGET(path) {
     const t = token();
     if (!t) throw new Error('请先设置管理密钥');
-    const url = managementURL(path);
+    const url = managementV8URL(path);
     assertSameOriginRequest(url);
     let res;
     try {
@@ -1202,7 +1210,6 @@
     await Promise.all([
       collectAuthFileModels(ids),
       collectProviderKeyModels(ids),
-      collectManagementCatalogModels(ids),
     ]);
     return [...ids].filter(Boolean).sort();
   }
@@ -1210,7 +1217,7 @@
   async function collectAuthFileModels(ids) {
     let filesPayload;
     try {
-      filesPayload = await hostManagementGET('auth-files');
+      filesPayload = await hostManagementGET('credentials');
     } catch (_) {
       return;
     }
@@ -1222,7 +1229,7 @@
     if (!names.length) return;
     const results = await Promise.all(names.map(async name => {
       try {
-        return await hostManagementGET('auth-files/models?name=' + encodeURIComponent(name));
+        return await hostManagementGET('credentials/models?name=' + encodeURIComponent(name));
       } catch (_) {
         return null;
       }
@@ -1231,42 +1238,48 @@
   }
 
   async function collectProviderKeyModels(ids) {
-    const routes = [
+    const families = [
       'openai-compatibility',
-      'gemini-api-key',
-      'claude-api-key',
-      'codex-api-key',
-      'xai-api-key',
-      'vertex-api-key',
-      'interactions-api-key',
+      'gemini',
+      'claude',
+      'codex',
+      'xai',
+      'vertex',
+      'interactions',
     ];
-    const results = await Promise.all(routes.map(async route => {
+    const results = await Promise.all(families.map(async family => {
       try {
-        return { route, payload: await hostManagementGET(route) };
+        return { family, payload: await hostManagementGET('config/api-keys/' + family) };
       } catch (_) {
         return null;
       }
     }));
     results.forEach(item => {
       if (!item) return;
-      providerKeyEntries(item.payload, item.route).forEach(entry => addProviderEntryModels(ids, entry));
+      providerKeyEntries(item.payload, item.family).forEach(entry => addProviderEntryModels(ids, entry));
     });
   }
 
-  async function collectManagementCatalogModels(ids) {
-    try {
-      const payload = await hostManagementGET('models?scope=available');
-      addCatalogModelIDs(ids, payload && (payload.models || payload.data));
-    } catch (_) {}
-  }
-
-  function providerKeyEntries(payload, route) {
-    if (Array.isArray(payload)) return payload;
-    if (!payload || typeof payload !== 'object') return [];
-    for (const key of [route, 'items', 'list', 'data']) {
-      if (Array.isArray(payload[key])) return payload[key];
-    }
-    return [];
+  // v8 returns provider groups with shared prefix/models; each key may override
+  // either (null/absent inherits). Expand to one effective entry per key so
+  // key-level models are discovered, matching v0's per-key entries.
+  // openai-compatibility keys carry no models, so the group is the entry.
+  function providerKeyEntries(groups, family) {
+    if (!Array.isArray(groups)) return [];
+    if (family === 'openai-compatibility') return groups;
+    const entries = [];
+    groups.forEach(group => {
+      if (!group || typeof group !== 'object' || !Array.isArray(group.keys)) return;
+      group.keys.forEach(key => {
+        if (!key || typeof key !== 'object') return;
+        entries.push({
+          disabled: key.disabled,
+          prefix: key.prefix != null ? key.prefix : group.prefix,
+          models: key.models != null ? key.models : group.models,
+        });
+      });
+    });
+    return entries;
   }
 
   function addProviderEntryModels(ids, entry) {
@@ -6097,7 +6110,7 @@
     }
   }
   async function fetchAuthWarmupModels(authID) {
-    const payload = await hostManagementGET('auth-files/models?name=' + encodeURIComponent(authID));
+    const payload = await hostManagementGET('credentials/models?name=' + encodeURIComponent(authID));
     const ids = new Set();
     addCatalogModelIDs(ids, payload && payload.models);
     const models = [...ids].filter(Boolean).sort();

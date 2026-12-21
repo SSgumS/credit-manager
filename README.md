@@ -70,7 +70,7 @@ POST /v1beta/models/...?key=tk-...
 
 | 组件 | 要求 |
 |---|---|
-| CLIProxyAPI | 建议 `v7.2.128+`，且上游认证已可正常调用模型 |
+| CLIProxyAPI | 需要 `v8.0.0+`（控制台模型发现使用 `/v8/management`），且上游认证已可正常调用模型 |
 | Go | `1.26+` |
 | C 工具链 | `gcc` 或 `clang`；Windows 也支持 Zig 的 `zig cc` |
 | 数据目录 | 默认 `./data/credit-manager`，宿主进程必须可写 |

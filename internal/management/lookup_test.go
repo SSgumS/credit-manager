@@ -971,13 +971,24 @@ func TestConsoleDiscoversAIProviderModels(t *testing.T) {
 	for _, text := range []string{
 		"function collectProviderKeyModels",
 		"function addPrefixedModelID",
-		"openai-compatibility",
-		"gemini-api-key",
-		"models?scope=available",
+		"'/v8/management/'",
+		"'config/api-keys/' + family",
+		"'openai-compatibility'",
+		"'credentials'",
+		"'credentials/models?name='",
 		"管理接口与 /v1/models 均未获取到模型",
 	} {
 		if !strings.Contains(page, text) {
 			t.Fatalf("console page is missing AI provider model discovery: %q", text)
+		}
+	}
+	for _, stale := range []string{
+		"models?scope=available",
+		"hostManagementGET('auth-files",
+		"hostManagementGET(route)",
+	} {
+		if strings.Contains(page, stale) {
+			t.Fatalf("console still calls retired v0 built-in route: %q", stale)
 		}
 	}
 	if strings.Contains(page, "Fallback only when management discovery returned nothing.") {

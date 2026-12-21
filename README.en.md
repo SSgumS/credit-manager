@@ -70,7 +70,7 @@ The lookup order matches CLIProxyAPI's built-in `api-keys` provider: `Authorizat
 
 | Component | Requirement |
 |---|---|
-| CLIProxyAPI | `v7.2.128+` recommended, with working upstream credentials |
+| CLIProxyAPI | `v8.0.0+` required (console model discovery uses `/v8/management`), with working upstream credentials |
 | Go | `1.26+` |
 | C toolchain | `gcc` or `clang`; Windows also supports Zig's `zig cc` |
 | Data directory | `./data/credit-manager` by default; writable by the host process |
