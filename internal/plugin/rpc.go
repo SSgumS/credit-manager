@@ -152,7 +152,17 @@ func handleManagement(raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	ctx := context.WithValue(context.Background(), management.HostCallbackIDContextKey{}, req.HostCallbackID)
+	if management.StopsWithCaller(req.ManagementRequest) {
+		var stop func()
+		ctx, stop = watchCaller(ctx, req.HostCallbackID)
+		defer stop()
+	}
 	resp, err := management.Handle(ctx, req.ManagementRequest)
+	// Handlers swallow some store errors, so a cancelled request may have
+	// produced a partial or misleading response.
+	if ctx.Err() != nil {
+		return okEnvelope(management.CallerGoneResponse())
+	}
 	if err != nil {
 		return nil, err
 	}

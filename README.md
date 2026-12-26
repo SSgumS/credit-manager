@@ -365,3 +365,4 @@ go run ./scripts/smoke_ledger.go
 | 无 usage 是否按 `max_tokens` 扣费 | 文本请求默认不会；它先记 0，收到官方 usage 回调后再补记。 |
 | 侧栏没有管理入口 | 确认插件已启用、部署的动态库包含 Resources，替换 DLL 后已重启宿主。 |
 | 无法揭示旧 Key | 该 Key 可能早于可恢复存储功能；轮换它以获取可揭示的新 Key。 |
+| CPA 日志出现 `slow database operation` 警告 | 某次数据库操作的等待加执行时间超过 3 秒。`ran` 很长说明是该操作占住了唯一的连接；`waited` 很长或 `gave up` 是排在它后面的操作。 |

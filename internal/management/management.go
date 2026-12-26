@@ -196,6 +196,38 @@ func Handle(ctx context.Context, req pluginapi.ManagementRequest) (pluginapi.Man
 	}
 }
 
+// StopsWithCaller reports whether the request's database work may be cancelled
+// once its caller has left. Only read-only GET routes that use the database are
+// listed; writes always run to completion.
+func StopsWithCaller(req pluginapi.ManagementRequest) bool {
+	if req.Method != http.MethodGet {
+		return false
+	}
+	if resourcePath, ok := resourceRelativePath(req.Path); ok {
+		return resourcePath == "lookup/data"
+	}
+	switch normalizePath(req.Path) {
+	case "credit-manager/overview",
+		"credit-manager/callers",
+		"credit-manager/keys",
+		"credit-manager/pricing",
+		"credit-manager/usage",
+		"credit-manager/usage/summary",
+		"credit-manager/audit",
+		"credit-manager/balance",
+		"credit-manager/auth-quotas",
+		"credit-manager/auth-quotas/routing",
+		"credit-manager/auth-quotas/warmup/settings":
+		return true
+	}
+	return false
+}
+
+// CallerGoneResponse replaces whatever a cancelled request produced.
+func CallerGoneResponse() pluginapi.ManagementResponse {
+	return jsonErrNoStore(http.StatusServiceUnavailable, "request cancelled by the caller")
+}
+
 func normalizePath(path string) string {
 	path = strings.TrimSpace(path)
 	path = strings.TrimPrefix(path, "/v0/management/")

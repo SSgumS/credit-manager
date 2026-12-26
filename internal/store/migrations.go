@@ -558,7 +558,8 @@ func migrationApplied(ctx context.Context, db *sql.DB, version int) (bool, error
 }
 
 func applyMigration(ctx context.Context, db *sql.DB, m migration) error {
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+	operationCtx, _ := withDatabaseOperation(ctx)
+	tx, err := db.BeginTx(operationCtx, &sql.TxOptions{})
 	if err != nil {
 		return err
 	}

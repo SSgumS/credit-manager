@@ -364,3 +364,4 @@ go run ./scripts/smoke_ledger.go
 | Does missing usage charge `max_tokens`? | Not for text by default. It records zero and can later be repriced by an official usage callback. |
 | The sidebar entry is missing | Confirm the plugin is enabled, the deployed library contains Resources, and the host was restarted after a DLL replacement. |
 | An old Key cannot be revealed | It may predate recoverable storage. Rotate it to mint a revealable replacement. |
+| `slow database operation` warning in the CPA log | A database operation spent more than 3 s waiting plus running. A long `ran` time names the operation holding the only connection; long `waited` or `gave up` lines are operations queued behind it. |

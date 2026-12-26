@@ -159,6 +159,9 @@ func (s *Service) AuthQuotaOverview(ctx context.Context, callback string, filter
 	providers := authQuotaProviderList(files)
 	matched := make([]AuthQuotaFile, 0, len(files))
 	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return AuthQuotaOverview{}, err
+		}
 		provider := quotaProvider(file.Provider)
 		if provider == "" {
 			continue
@@ -184,6 +187,9 @@ func (s *Service) AuthQuotaOverview(ctx context.Context, callback string, filter
 	items := make([]AuthQuotaOverviewItem, 0, len(pageFiles))
 	hidden := 0
 	for _, file := range pageFiles {
+		if err := ctx.Err(); err != nil {
+			return AuthQuotaOverview{}, err
+		}
 		item, ok := s.loadAuthQuotaItem(ctx, source, callback, file, false)
 		if !ok {
 			hidden++
@@ -199,6 +205,9 @@ func (s *Service) AuthQuotaOverview(ctx context.Context, callback string, filter
 	s.attachAuthConcurrency(ctx, items)
 	for i := range items {
 		items[i] = s.attachAuthWarmupRun(ctx, items[i])
+	}
+	if err := ctx.Err(); err != nil {
+		return AuthQuotaOverview{}, err
 	}
 	return AuthQuotaOverview{
 		Items:      items,
@@ -412,6 +421,9 @@ func (s *Service) loadAuthQuotaItem(ctx context.Context, source AuthQuotaSource,
 	}
 	item := quotaItem(file, provider, id)
 	saved, savedErr := s.store.GetAuthQuotaSnapshot(ctx, provider, id)
+	if !fetch && ctx.Err() != nil {
+		return AuthQuotaOverviewItem{}, false
+	}
 	if savedErr == nil && isAuthQuotaAPIKeySentinel(saved) && !fetch {
 		return AuthQuotaOverviewItem{}, false
 	}
@@ -635,7 +647,9 @@ func (s *Service) fromSnapshot(ctx context.Context, item AuthQuotaOverviewItem, 
 	item.Plan = snap.Plan
 	item.ResetCredits = snap.ResetCredits
 	item.Windows = snap.Windows
-	s.seedQuotaWindowObservations(ctx, item.Provider, item.AuthID, &snap, false)
+	// The seed is marked done before it inserts, so a departing caller must not
+	// cut it short.
+	s.seedQuotaWindowObservations(context.WithoutCancel(ctx), item.Provider, item.AuthID, &snap, false)
 	s.applyQuotaWindowHistory(ctx, &item, time.Now().UTC())
 	item.LastSuccessAt = x.LastSuccessAt
 	if !x.LastAttemptAt.IsZero() {

@@ -9,6 +9,7 @@ SQLite persistence layer: keys, ledger, pricing, quotas, and the effective-prici
 | File | Contents (WHAT) | Read When (WHEN) |
 | --- | --- | --- |
 | `store.go` | Store construction and connection handling | Changing store setup |
+| `slow_operations.go` | Wrappers that warn when a database operation's wait plus run time exceeds 3 s | Changing connection handling or diagnosing database stalls |
 | `pricing_effective.go` | EffectivePricingSnapshotFor: one read transaction resolving all pairs plus deterministic sha256 revision | Changing effective pricing |
 | `pricing.go` | Price rule CRUD and winner selection | Changing pricing rules |
 | `keys.go` | Key records and lifecycle | Changing key storage |

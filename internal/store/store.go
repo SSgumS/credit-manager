@@ -42,7 +42,7 @@ var (
 
 // Store owns the SQLite connection pool. MaxOpenConns is intentionally one.
 type Store struct {
-	db        *sql.DB
+	db        *observedDB
 	lease     *storeLease
 	done      chan struct{}
 	closeOnce sync.Once
@@ -101,14 +101,21 @@ func Open(ctx context.Context, databasePath string, options OpenOptions) (*Store
 	}
 
 	dsn := sqliteDSN(canonicalPath, options.BusyTimeout)
-	db, err := sql.Open("sqlite", dsn)
+	// The temporary handle only supplies the registered driver.
+	handle, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
+	sqliteDriver := handle.Driver()
+	if err := handle.Close(); err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	observer := newOperationObserver()
+	db := sql.OpenDB(&observedConnector{driver: sqliteDriver, dsn: dsn, observer: observer})
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	store := &Store{db: db}
+	store := &Store{db: &observedDB{DB: db, observer: observer}}
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
@@ -203,7 +210,7 @@ func (s *Store) Close() error {
 	return s.closeErr
 }
 
-func (s *Store) DB() *sql.DB { return s.db }
+func (s *Store) DB() *sql.DB { return s.db.DB }
 
 func sqliteDSN(path string, busyTimeout time.Duration) string {
 	milliseconds := busyTimeout.Milliseconds()
