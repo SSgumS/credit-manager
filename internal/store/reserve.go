@@ -92,12 +92,14 @@ func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (Reservatio
 	var dailyQuota, weeklyQuota, monthlyQuota, maxConcurrent int64
 	var dailyReset, weeklyReset, monthlyReset sql.NullInt64
 	var keyPlanCycle int
+	var weekStartDay sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT enabled, revoked_at_unix_ms, expires_at_unix_ms, allowed_models_json, model_token_limits_json, unmatched_models_mode,
 		daily_quota_micro_usd, weekly_quota_micro_usd, monthly_quota_micro_usd, max_concurrent_requests,
-		daily_spend_reset_at_unix_ms, weekly_spend_reset_at_unix_ms, monthly_spend_reset_at_unix_ms, follow_plan_cycle
+		daily_spend_reset_at_unix_ms, weekly_spend_reset_at_unix_ms, monthly_spend_reset_at_unix_ms, follow_plan_cycle,
+		`+weekStartDaySubquery+`
 		FROM plugin_keys WHERE id = ? AND caller_id = ?`,
 		request.PluginKeyID, request.CallerID).Scan(&keyEnabled, &revoked, &expires, &allowedJSON, &tokenLimitsJSON, &unmatchedMode,
-		&dailyQuota, &weeklyQuota, &monthlyQuota, &maxConcurrent, &dailyReset, &weeklyReset, &monthlyReset, &keyPlanCycle); err != nil {
+		&dailyQuota, &weeklyQuota, &monthlyQuota, &maxConcurrent, &dailyReset, &weeklyReset, &monthlyReset, &keyPlanCycle, &weekStartDay); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Reservation{}, ErrPluginKeyNotFound
 		}
@@ -146,7 +148,7 @@ func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (Reservatio
 		err   error
 	}{
 		{money.MicroUSD(dailyQuota), periodStartMode(utcDayStart(now), nullUnixMilli(dailyReset), sticky), ErrDailyQuotaExceeded},
-		{money.MicroUSD(weeklyQuota), periodStartMode(utcWeekStart(now), nullUnixMilli(weeklyReset), sticky), ErrWeeklyQuotaExceeded},
+		{money.MicroUSD(weeklyQuota), weekSpendStart(now, weekStartDay, nullUnixMilli(weeklyReset), sticky), ErrWeeklyQuotaExceeded},
 		{money.MicroUSD(monthlyQuota), periodStart(utcMonthStart(now), nullUnixMilli(monthlyReset)), ErrMonthlyQuotaExceeded},
 	} {
 		if limit.quota == 0 {
@@ -207,6 +209,7 @@ type KeyUsageOverview struct {
 	DailyMicroUSD      money.MicroUSD
 	WeeklyMicroUSD     money.MicroUSD
 	MonthlyMicroUSD    money.MicroUSD
+	WeekStartDay       time.Weekday
 }
 
 func (s *Store) GetKeyUsageOverview(ctx context.Context, keyID string, now time.Time) (KeyUsageOverview, error) {
@@ -226,21 +229,37 @@ func (s *Store) GetKeyUsageOverview(ctx context.Context, keyID string, now time.
 		AND execution_finished_at_unix_ms IS NULL`, keyID).Scan(&overview.ActiveReservations); err != nil {
 		return KeyUsageOverview{}, fmt.Errorf("count active key reservations: %w", err)
 	}
-	nowMilli := now.UTC().UnixMilli()
-	dayStart, weekStart, monthStart, err := keyPeriodStarts(ctx, s.db, keyID, nowMilli)
-	if err != nil {
+	var err error
+	if overview.DailyMicroUSD, overview.WeeklyMicroUSD, overview.MonthlyMicroUSD, err = s.GetKeyPeriodSpend(ctx, keyID, now, true, true, true); err != nil {
 		return KeyUsageOverview{}, err
 	}
-	if overview.DailyMicroUSD, err = keyPeriodSpend(ctx, s.db, keyID, dayStart); err != nil {
-		return KeyUsageOverview{}, err
-	}
-	if overview.WeeklyMicroUSD, err = keyPeriodSpend(ctx, s.db, keyID, weekStart); err != nil {
-		return KeyUsageOverview{}, err
-	}
-	if overview.MonthlyMicroUSD, err = keyPeriodSpend(ctx, s.db, keyID, monthStart); err != nil {
+	if overview.WeekStartDay, err = s.WeekStartDay(ctx); err != nil {
 		return KeyUsageOverview{}, err
 	}
 	return overview, nil
+}
+
+// GetKeyPeriodSpend returns the current day, week and month spend of one key,
+// including holds, over the same windows Reserve enforces. Periods that are not
+// requested stay zero and are not summed.
+func (s *Store) GetKeyPeriodSpend(ctx context.Context, keyID string, now time.Time, day, week, month bool) (daily, weekly, monthly money.MicroUSD, err error) {
+	dayStart, weekStart, monthStart, err := keyPeriodStarts(ctx, s.db, keyID, now.UTC().UnixMilli())
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	for _, period := range []struct {
+		wanted bool
+		start  int64
+		used   *money.MicroUSD
+	}{{day, dayStart, &daily}, {week, weekStart, &weekly}, {month, monthStart, &monthly}} {
+		if !period.wanted {
+			continue
+		}
+		if *period.used, err = keyPeriodSpend(ctx, s.db, keyID, period.start); err != nil {
+			return 0, 0, 0, err
+		}
+	}
+	return daily, weekly, monthly, nil
 }
 
 func reservedSpendSince(ctx context.Context, tx *sql.Tx, keyID string, startUnixMilli int64) (money.MicroUSD, error) {
@@ -251,11 +270,13 @@ type queryRower interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+const keyPeriodSpendQuery = `SELECT
+	COALESCE((SELECT SUM(cost_micro_usd) FROM usage_ledger WHERE plugin_key_id = ? AND created_at_unix_ms >= ?), 0),
+	COALESCE((SELECT SUM(held_micro_usd) FROM reservations WHERE plugin_key_id = ? AND status = 'held' AND created_at_unix_ms >= ?), 0)`
+
 func keyPeriodSpend(ctx context.Context, db queryRower, keyID string, startUnixMilli int64) (money.MicroUSD, error) {
 	var settled, held int64
-	if err := db.QueryRowContext(ctx, `SELECT
-		COALESCE((SELECT SUM(cost_micro_usd) FROM usage_ledger WHERE plugin_key_id = ? AND created_at_unix_ms >= ?), 0),
-		COALESCE((SELECT SUM(held_micro_usd) FROM reservations WHERE plugin_key_id = ? AND status = 'held' AND created_at_unix_ms >= ?), 0)`,
+	if err := db.QueryRowContext(ctx, keyPeriodSpendQuery,
 		keyID, startUnixMilli, keyID, startUnixMilli).Scan(&settled, &held); err != nil {
 		return 0, fmt.Errorf("sum period spend: %w", err)
 	}
@@ -267,10 +288,10 @@ func utcDayStart(nowUnixMilli int64) int64 {
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).UnixMilli()
 }
 
-func utcWeekStart(nowUnixMilli int64) int64 {
+func utcWeekStart(nowUnixMilli int64, startDay time.Weekday) int64 {
 	now := time.UnixMilli(nowUnixMilli).UTC()
-	daysSinceMonday := (int(now.Weekday()) + 6) % 7
-	return time.Date(now.Year(), now.Month(), now.Day()-daysSinceMonday, 0, 0, 0, 0, time.UTC).UnixMilli()
+	daysSinceStart := (int(now.Weekday()) - int(startDay) + 7) % 7
+	return time.Date(now.Year(), now.Month(), now.Day()-daysSinceStart, 0, 0, 0, 0, time.UTC).UnixMilli()
 }
 
 func utcMonthStart(nowUnixMilli int64) int64 {

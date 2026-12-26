@@ -1044,6 +1044,7 @@ html[data-palette="dark"] .list-search::before { filter: brightness(0) invert(1)
 .list-search-clear svg { width: 14px; height: 14px; }
 .list-search-clear:hover { background: var(--panel-2); color: var(--text); }
 .keys-list-tools .list-search, .pricing-list-tools .list-search { flex-basis: 236px; width: 236px; }
+.keys-list-tools > .custom-select { flex: 0 0 auto; width: 280px; max-width: 100%; }
 .keys-list-tools > .btn, .pricing-list-tools > .btn { height: 36px; min-height: 36px; white-space: nowrap; }
 
 /* Keys Ledger Table */
@@ -1056,7 +1057,7 @@ html[data-palette="dark"] .list-search::before { filter: brightness(0) invert(1)
 .keys-table th:nth-child(2) { width: 8.5rem; }
 .keys-table th:nth-child(3) { width: 10.5rem; }
 .keys-table th:nth-child(4) { width: auto; }
-.keys-table th:nth-child(5) { width: 8rem; }
+.keys-table th:nth-child(5) { width: 8rem; white-space: normal; }
 .keys-table th:nth-child(6) { width: 4.5rem; }
 .keys-table th:nth-child(7) { width: 19rem; }
 .keys-table th, .keys-table td { vertical-align: middle; padding: 11px 10px; }
@@ -1085,6 +1086,8 @@ html[data-palette="dark"] .list-search::before { filter: brightness(0) invert(1)
 .quota-line strong { font-weight: 700; color: var(--table-text); }
 .quota-periods { display: flex; flex-wrap: wrap; gap: 1px 0; color: var(--table-muted); font-size: .75rem; line-height: 1.35; }
 .quota-periods span:not(:last-child)::after { content: " · "; }
+.quota-periods span.warn { color: var(--warn); }
+.quota-periods span.danger { color: var(--danger); }
 .quota-bar { height: 4px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
 .quota-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); min-width: 0; transition: width .2s ease; }
 .quota-bar.warn > span { background: var(--warn); }

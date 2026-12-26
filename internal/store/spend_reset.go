@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,8 @@ type spendResetTimes struct {
 	Daily   int64
 	Weekly  int64
 	Monthly int64
+	// WeekStartDay is the raw global setting, read together with the reset times.
+	WeekStartDay sql.NullString
 }
 
 func periodStart(calendarStart, resetAt int64) int64 {
@@ -52,7 +55,48 @@ const (
 	settingFollowPlanCycle   = "follow_plan_cycle"
 	settingPlanCycleResetAt  = "plan_cycle_reset_at_unix_ms"
 	settingPlanCycleResetWhy = "plan_cycle_reset_detail"
+	settingWeekStartDay      = "week_start_day"
 )
+
+// weekStartDaySubquery lets key lookups read the setting without a query of its own.
+const weekStartDaySubquery = "(SELECT value FROM plugin_settings WHERE key = '" + settingWeekStartDay + "')"
+
+// parseWeekStartDay reads a missing or invalid value as Monday, so a bad value
+// never disables a weekly limit.
+func parseWeekStartDay(raw sql.NullString) time.Weekday {
+	day, err := strconv.Atoi(raw.String)
+	if !raw.Valid || err != nil || day < int(time.Sunday) || day > int(time.Saturday) {
+		return time.Monday
+	}
+	return time.Weekday(day)
+}
+
+// weekSpendStart is the only source of the weekly window for both enforcement
+// and display.
+func weekSpendStart(nowUnixMilli int64, rawStartDay sql.NullString, resetAt int64, sticky bool) int64 {
+	return periodStartMode(utcWeekStart(nowUnixMilli, parseWeekStartDay(rawStartDay)), resetAt, sticky)
+}
+
+// WeekStartDay returns the UTC weekday on which weekly limits start over.
+func (s *Store) WeekStartDay(ctx context.Context) (time.Weekday, error) {
+	value, ok, err := pluginSetting(ctx, s.db, settingWeekStartDay)
+	if err != nil {
+		return time.Monday, err
+	}
+	return parseWeekStartDay(sql.NullString{String: value, Valid: ok}), nil
+}
+
+func (s *Store) SetWeekStartDay(ctx context.Context, day time.Weekday) error {
+	if day < time.Sunday || day > time.Saturday {
+		return fmt.Errorf("%w: week start day must be between 0 and 6", ErrInvalidArgument)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO plugin_settings(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, settingWeekStartDay, strconv.Itoa(int(day)))
+	if err != nil {
+		return fmt.Errorf("set week start day: %w", err)
+	}
+	return nil
+}
 
 func keyFollowsPlanCycle(ctx context.Context, db queryRower, keyID string) (bool, error) {
 	var on int
@@ -212,9 +256,10 @@ func nullUnixMilli(value sql.NullInt64) int64 {
 
 func loadSpendResetTimes(ctx context.Context, db queryRower, keyID string) (spendResetTimes, error) {
 	var total, daily, weekly, monthly sql.NullInt64
+	var weekStartDay sql.NullString
 	err := db.QueryRowContext(ctx, `SELECT total_spend_reset_at_unix_ms, daily_spend_reset_at_unix_ms,
-		weekly_spend_reset_at_unix_ms, monthly_spend_reset_at_unix_ms
-		FROM plugin_keys WHERE id = ?`, keyID).Scan(&total, &daily, &weekly, &monthly)
+		weekly_spend_reset_at_unix_ms, monthly_spend_reset_at_unix_ms, `+weekStartDaySubquery+`
+		FROM plugin_keys WHERE id = ?`, keyID).Scan(&total, &daily, &weekly, &monthly, &weekStartDay)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return spendResetTimes{}, nil
@@ -226,6 +271,8 @@ func loadSpendResetTimes(ctx context.Context, db queryRower, keyID string) (spen
 		Daily:   nullUnixMilli(daily),
 		Weekly:  nullUnixMilli(weekly),
 		Monthly: nullUnixMilli(monthly),
+
+		WeekStartDay: weekStartDay,
 	}, nil
 }
 
@@ -247,7 +294,7 @@ func keyTokenPeriodStarts(ctx context.Context, db queryRower, keyID string, nowU
 	}
 	return resets.Total,
 		periodStartMode(utcDayStart(nowUnixMilli), resets.Daily, sticky),
-		periodStartMode(utcWeekStart(nowUnixMilli), resets.Weekly, sticky),
+		weekSpendStart(nowUnixMilli, resets.WeekStartDay, resets.Weekly, sticky),
 		periodStartMode(utcMonthStart(nowUnixMilli), resets.Monthly, false), nil
 }
 

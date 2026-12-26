@@ -194,7 +194,7 @@ Every Key supports the following independent fields. `0` or an omitted value mea
 |---|---|
 | `total_quota_micro_usd` | Total spend limit; `quota_micro_usd` is a compatibility alias |
 | `daily_quota_micro_usd` | UTC calendar-day spend limit |
-| `weekly_quota_micro_usd` | UTC calendar-week spend limit, beginning Monday |
+| `weekly_quota_micro_usd` | UTC weekly spend limit; the week starts on Monday by default, configurable on the console Keys page |
 | `monthly_quota_micro_usd` | UTC calendar-month spend limit |
 | `max_concurrent_requests` | Maximum number of concurrently held requests |
 | `allowed_models` | Empty array permits every model; otherwise exact/glob patterns |
@@ -203,7 +203,7 @@ Every Key supports the following independent fields. `0` or an omitted value mea
 
 Period limits include settled spend and active reservations. A request first reserves a conservative Token or image amount, then settles from actual usage. Actual settlement can exceed the reservation, yielding a negative balance; later requests fail closed until the limit is restored.
 
-Day, week, and month limits use UTC, while the management console's “Today” uses the browser's local calendar day. Resetting total, daily, weekly, or monthly used spend retains the ledger and limit values; it restarts accumulation from the reset point until the next UTC boundary.
+Day, week, and month limits use UTC (the week starts at 00:00 UTC on `week_start_day`, 0 = Sunday to 6 = Saturday, default 1 = Monday; the setting covers all Keys, both spend and model Token limits, and changing it recounts current-week usage at once), while the management console's “Today” uses the browser's local calendar day. Resetting total, daily, weekly, or monthly used spend retains the ledger and limit values; it restarts accumulation from the reset point until the next UTC boundary.
 
 ### Per-model Token caps
 
@@ -275,6 +275,7 @@ Endpoints do not use `/keys/{id}` path parameters. Pass management record IDs th
 | POST | `/keys/revoke` | Revoke a Key permanently |
 | POST | `/keys/delete` | Mark deleted while retaining ledger history |
 | POST | `/keys/reset-spend` | Reset total, daily, weekly, or monthly used spend without deleting the ledger |
+| POST | `/keys/week-start` | Set the week start day, body `{"week_start_day": 6}` (0 = Sunday to 6 = Saturday) |
 | POST / GET | `/pricing` | Create, update, or list pricing rules |
 | POST | `/pricing/enabled` | Enable or disable a price rule and its model |
 | POST | `/pricing/delete` | Delete a pricing rule |
