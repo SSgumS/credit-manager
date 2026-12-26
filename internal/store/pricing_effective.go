@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/yuluo688/credit-manager/internal/money"
 )
@@ -42,7 +45,25 @@ type EffectivePricingItem struct {
 type EffectivePricingSnapshot struct {
 	Revision string                 `json:"revision"`
 	Items    []EffectivePricingItem `json:"items"`
+	// Resolved is present only when the request asked to resolve pairs.
+	Resolved *[]ResolvedPair `json:"resolved,omitempty"`
 }
+
+// EffectiveBackendPair is a requested name and the model that served it.
+type EffectiveBackendPair struct {
+	Model        string `json:"model"`
+	BackendModel string `json:"backend_model"`
+}
+
+type ResolvedPair struct {
+	Model        string           `json:"model"`
+	BackendModel string           `json:"backend_model"`
+	Segments     []PricingSegment `json:"segments"`
+}
+
+// pricingFormula is hashed into the revision so that a change of the pricing
+// order invalidates snapshots taken under the old one.
+const pricingFormula = "backend-pricing-1"
 
 // UnknownPricingPolicyInput mirrors the config policy without importing the
 // config package into the store boundary.
@@ -56,7 +77,7 @@ type UnknownPricingPolicyInput struct {
 // and revision straddle a write would price events against a rulebook that
 // never existed. Empty input returns the revision only.
 // (ref: DL-005)
-func (s *Store) EffectivePricingSnapshotFor(ctx context.Context, pairs []EffectivePair, policy UnknownPricingPolicyInput) (EffectivePricingSnapshot, error) {
+func (s *Store) EffectivePricingSnapshotFor(ctx context.Context, pairs []EffectivePair, resolve []EffectiveBackendPair, policy UnknownPricingPolicyInput) (EffectivePricingSnapshot, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return EffectivePricingSnapshot{}, fmt.Errorf("begin effective pricing read: %w", err)
@@ -67,9 +88,17 @@ func (s *Store) EffectivePricingSnapshotFor(ctx context.Context, pairs []Effecti
 	if err != nil {
 		return EffectivePricingSnapshot{}, err
 	}
-	revision, err := effectiveRevisionLocked(rules, policy)
+	book := newRulebook(rules)
+	if err := book.loadHistory(ctx, tx); err != nil {
+		return EffectivePricingSnapshot{}, err
+	}
+	revision, err := effectiveRevisionLocked(book, policy)
 	if err != nil {
 		return EffectivePricingSnapshot{}, err
+	}
+	// Billing waits for the single connection: release it before computing.
+	if err := tx.Commit(); err != nil {
+		return EffectivePricingSnapshot{}, fmt.Errorf("commit effective pricing read: %w", err)
 	}
 	snapshot := EffectivePricingSnapshot{Revision: revision, Items: []EffectivePricingItem{}}
 	for _, pair := range pairs {
@@ -79,8 +108,23 @@ func (s *Store) EffectivePricingSnapshotFor(ctx context.Context, pairs []Effecti
 		}
 		snapshot.Items = append(snapshot.Items, item)
 	}
-	if err := tx.Commit(); err != nil {
-		return EffectivePricingSnapshot{}, fmt.Errorf("commit effective pricing read: %w", err)
+	if resolve != nil {
+		if resolveHook != nil {
+			resolveHook()
+		}
+		resolved := []ResolvedPair{}
+		for _, pair := range resolve {
+			pair.Model, pair.BackendModel = strings.TrimSpace(pair.Model), strings.TrimSpace(pair.BackendModel)
+			if pair.Model == "" {
+				return EffectivePricingSnapshot{}, fmt.Errorf("%w: model is required for every resolve pair", ErrInvalidArgument)
+			}
+			segments, err := book.segments(pair.Model, pair.BackendModel, policy)
+			if err != nil {
+				return EffectivePricingSnapshot{}, err
+			}
+			resolved = append(resolved, ResolvedPair{Model: pair.Model, BackendModel: pair.BackendModel, Segments: segments})
+		}
+		snapshot.Resolved = &resolved
 	}
 	return snapshot, nil
 }
@@ -181,7 +225,63 @@ func (s *Store) EffectiveRevision(ctx context.Context, policy UnknownPricingPoli
 	if err != nil {
 		return "", err
 	}
-	return effectiveRevisionLocked(rules, policy)
+	book := newRulebook(rules)
+	if err := book.loadHistory(ctx, tx); err != nil {
+		return "", err
+	}
+	return effectiveRevisionLocked(book, policy)
+}
+
+// ruleState is one stretch of time during which a rule did not change.
+type ruleState struct {
+	ID    string `json:"id"`
+	From  int64  `json:"from"`
+	Until int64  `json:"until,omitempty"`
+	Rule  string `json:"rule"`
+}
+
+// ruleStates is the history that segments are computed from. Adjacent equal
+// states are merged so that saving a rule unchanged keeps the revision.
+func ruleStates(book *Rulebook) ([]ruleState, error) {
+	var states []ruleState
+	add := func(rule PricingRule, until int64) error {
+		from := rule.UpdatedAt.UnixMilli()
+		if from == until {
+			return nil
+		}
+		rule.CreatedAt, rule.UpdatedAt = time.Time{}, time.Time{}
+		encoded, err := json.Marshal(rule)
+		if err != nil {
+			return fmt.Errorf("encode pricing rule history: %w", err)
+		}
+		states = append(states, ruleState{ID: rule.ID, From: from, Until: until, Rule: string(encoded)})
+		return nil
+	}
+	for _, version := range book.versions {
+		if err := add(version.rule, version.retired); err != nil {
+			return nil, err
+		}
+	}
+	for _, rule := range book.current {
+		if err := add(rule, 0); err != nil {
+			return nil, err
+		}
+	}
+	sort.SliceStable(states, func(i, j int) bool {
+		if states[i].ID != states[j].ID {
+			return states[i].ID < states[j].ID
+		}
+		return states[i].From < states[j].From
+	})
+	merged := states[:0]
+	for _, state := range states {
+		if last := len(merged) - 1; last >= 0 && merged[last].ID == state.ID && merged[last].Until == state.From && merged[last].Rule == state.Rule {
+			merged[last].Until = state.Until
+			continue
+		}
+		merged = append(merged, state)
+	}
+	return merged, nil
 }
 
 // effectiveRevisionLocked hashes a deterministic ordered encoding of EVERY
@@ -189,8 +289,12 @@ func (s *Store) EffectiveRevision(ctx context.Context, policy UnknownPricingPoli
 // coworker cost engine must detect rule deletion, disabling, and default-card
 // edits alike; numeric ordering is not required, only determinism.
 // (ref: DL-005)
-func effectiveRevisionLocked(rules []PricingRule, policy UnknownPricingPolicyInput) (string, error) {
-	sorted := append([]PricingRule(nil), rules...)
+func effectiveRevisionLocked(book *Rulebook, policy UnknownPricingPolicyInput) (string, error) {
+	history, err := ruleStates(book)
+	if err != nil {
+		return "", err
+	}
+	sorted := append([]PricingRule(nil), book.current...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
 	type revisionRule struct {
 		ID        string             `json:"id"`
@@ -205,8 +309,13 @@ func effectiveRevisionLocked(rules []PricingRule, policy UnknownPricingPolicyInp
 		Rules   []revisionRule      `json:"rules"`
 		Policy  string              `json:"unknown_policy"`
 		Default *money.PricePerMTok `json:"default,omitempty"`
+		Formula string              `json:"formula"`
+		History []ruleState         `json:"history"`
+		Install int64               `json:"installed_at"`
+		Lost    []string            `json:"lost_names,omitempty"`
 	}
-	doc := revisionDocument{Rules: make([]revisionRule, 0, len(sorted)), Policy: policy.Policy, Default: policy.Default}
+	doc := revisionDocument{Rules: make([]revisionRule, 0, len(sorted)), Policy: policy.Policy, Default: policy.Default, Formula: pricingFormula, History: history,
+		Install: book.installAt, Lost: slices.Sorted(maps.Keys(book.lost))}
 	for _, rule := range sorted {
 		tiers := rule.Tiers
 		if tiers == nil {
@@ -224,3 +333,7 @@ func effectiveRevisionLocked(rules []PricingRule, policy UnknownPricingPolicyInp
 	sum := sha256.Sum256(encoded)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
+
+// resolveHook lets a test probe the connection during segment computation. It
+// is nil in production.
+var resolveHook func()

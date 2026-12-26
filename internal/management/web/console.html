@@ -575,6 +575,10 @@
 
   <section id="tab-pricing" class="tabpane hidden">
     <div class="pricing-layout">
+    <div class="card list-card hidden" id="unpricedBackends">
+      <div class="section-heading list-header pricing-list-header"><div class="list-heading"><div class="list-heading-title"><h2 class="panel-title">未定价的后端模型（近 7 天）</h2></div></div></div>
+      <div id="unpricedBackendsTable"></div>
+    </div>
     <div class="card list-card">
       <div class="section-heading list-header pricing-list-header"><div class="list-heading"><div class="list-heading-title"><h2 class="panel-title"><span class="heading-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="10" height="10" rx="2"/><rect x="7.8" y="7.8" width="4.4" height="4.4" rx=".8"/><path d="M7.8 5V2.6M12.2 5V2.6M7.8 17.4V15M12.2 17.4V15M5 7.8H2.6M5 12.2H2.6M17.4 7.8H15M17.4 12.2H15"/></svg></span>模型列表</h2><span class="list-count" id="modelCatalogCount"></span></div><p class="hint" id="modelCatalogStatus">禁用后无法调用，也不会出现在客户端模型列表中。</p></div><div class="pricing-list-tools"><div class="list-search"><input id="pricingModelFilter" type="text" autocomplete="off" enterkeyhint="search" placeholder="搜索模型 ID" aria-label="搜索模型 ID"/><button class="list-search-clear" type="button" data-clear-search="pricingModelFilter" aria-label="清除搜索" title="清除搜索" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg></button></div><button class="btn primary" id="btnLoadModelCatalog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="10" cy="5.2" rx="6.2" ry="2.2"/><path d="M3.8 5.2v9.6c0 1.22 2.78 2.2 6.2 2.2s6.2-.98 6.2-2.2V5.2M3.8 10c0 1.22 2.78 2.2 6.2 2.2s6.2-.98 6.2-2.2"/></svg>加载模型</button></div></div>
       <div id="pricingTable"></div>

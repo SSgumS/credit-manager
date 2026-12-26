@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/yuluo688/credit-manager/internal/money"
 	"github.com/yuluo688/credit-manager/internal/service"
 	"github.com/yuluo688/credit-manager/internal/store"
 
@@ -18,22 +17,6 @@ import (
 // round stays a single bounded read transaction.
 const maxEffectivePricingPairs = 1000
 
-func effectivePolicyInput(svc *service.Service) store.UnknownPricingPolicyInput {
-	cfg := svc.Config()
-	input := store.UnknownPricingPolicyInput{Policy: string(cfg.Pricing.UnknownPolicy)}
-	if cfg.Pricing.Default != nil {
-		input.Default = &money.PricePerMTok{
-			Input:         money.MicroUSD(cfg.Pricing.Default.Input),
-			Output:        money.MicroUSD(cfg.Pricing.Default.Output),
-			Reasoning:     money.MicroUSD(cfg.Pricing.Default.Reasoning),
-			Cached:        money.MicroUSD(cfg.Pricing.Default.Cached),
-			CacheRead:     money.MicroUSD(cfg.Pricing.Default.CacheRead),
-			CacheCreation: money.MicroUSD(cfg.Pricing.Default.CacheCreation),
-		}
-	}
-	return input
-}
-
 // postPricingEffective returns 200 only for a complete snapshot. Error mapping
 // is contractual: bad request shape or pair-cap violation = 400, invalid stored
 // rule or regex = 500, storage failure = 503. Anything less than completeness
@@ -42,6 +25,8 @@ func effectivePolicyInput(svc *service.Service) store.UnknownPricingPolicyInput 
 func postPricingEffective(ctx context.Context, svc *service.Service, body []byte) (pluginapi.ManagementResponse, error) {
 	var req struct {
 		Items []store.EffectivePair `json:"items"`
+		// Resolve is optional; only its presence adds "resolved" to the answer.
+		Resolve []store.EffectiveBackendPair `json:"resolve"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return jsonErrNoStore(http.StatusBadRequest, "invalid json"), nil
@@ -54,7 +39,15 @@ func postPricingEffective(ctx context.Context, svc *service.Service, body []byte
 			return jsonErrNoStore(http.StatusBadRequest, "model is required for every pair"), nil
 		}
 	}
-	snapshot, err := svc.Store().EffectivePricingSnapshotFor(ctx, req.Items, effectivePolicyInput(svc))
+	if len(req.Resolve) > maxEffectivePricingPairs {
+		return jsonErrNoStore(http.StatusBadRequest, "at most 1000 resolve pairs"), nil
+	}
+	for _, pair := range req.Resolve {
+		if strings.TrimSpace(pair.Model) == "" {
+			return jsonErrNoStore(http.StatusBadRequest, "model is required for every resolve pair"), nil
+		}
+	}
+	snapshot, err := svc.Store().EffectivePricingSnapshotFor(ctx, req.Items, req.Resolve, svc.PricingPolicy())
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrInvalidArgument):

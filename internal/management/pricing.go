@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/yuluo688/credit-manager/internal/money"
 	"github.com/yuluo688/credit-manager/internal/service"
@@ -126,4 +127,61 @@ func deletePricing(ctx context.Context, svc *service.Service, body []byte) (plug
 		return jsonErr(http.StatusBadGateway, err.Error()), nil
 	}
 	return jsonOK(map[string]any{"id": req.ID, "deleted": true}), nil
+}
+
+// unpricedBackendWindow is how far back the pricing page looks for backends
+// that would be served for free once no alias rule prices them.
+const unpricedBackendWindow = 7 * 24 * time.Hour
+
+type unpricedBackend struct {
+	Model        string `json:"model"`
+	BackendModel string `json:"backend_model"`
+	Requests     int64  `json:"requests"`
+	// Charged is what these requests cost now: alias_rule, default or free.
+	Charged string `json:"charged"`
+}
+
+func listUnpricedBackends(ctx context.Context, svc *service.Service) (pluginapi.ManagementResponse, error) {
+	items, err := unpricedBackends(ctx, svc)
+	if err != nil {
+		return jsonErr(http.StatusInternalServerError, err.Error()), nil
+	}
+	return jsonOK(map[string]any{"items": items}), nil
+}
+
+func unpricedBackends(ctx context.Context, svc *service.Service) ([]unpricedBackend, error) {
+	items := []unpricedBackend{}
+	book, err := svc.Store().CurrentRulebook(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Without any priced model there is nothing to complete.
+	if own, err := book.HasOwnRule(); err != nil || !own {
+		return items, err
+	}
+	now := time.Now()
+	used, err := svc.Store().BackendUsageSince(ctx, now.Add(-unpricedBackendWindow).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	for _, usage := range used {
+		if _, priced, err := book.BackendRule(usage.BackendModel); err != nil {
+			return nil, err
+		} else if priced {
+			continue
+		}
+		resolution, err := book.Resolve(now.UnixMilli(), usage.Model, usage.BackendModel, svc.PricingPolicy())
+		if err != nil {
+			return nil, err
+		}
+		charged := "free"
+		switch {
+		case resolution.Basis == store.BasisDefault:
+			charged = "default"
+		case resolution.Basis == store.BasisRequested && resolution.Price != (money.PricePerMTok{}):
+			charged = "alias_rule"
+		}
+		items = append(items, unpricedBackend{Model: usage.Model, BackendModel: usage.BackendModel, Requests: usage.Requests, Charged: charged})
+	}
+	return items, nil
 }

@@ -159,6 +159,7 @@ func usageView(entry store.UsageEntry) map[string]any {
 		"upstream_model_mismatch":  upstreamModelMismatch,
 		"upstream_model_variant":   store.UpstreamResponseModelLikelyVariant(entry.Model, entry.UpstreamResponseModel),
 		"pricing_rule_id":          entry.PricingRuleID,
+		"pricing_basis":            entry.PricingBasis,
 		"input_tokens":             entry.Usage.Input,
 		"output_tokens":            entry.Usage.Output,
 		"reasoning_tokens":         entry.Usage.Reasoning,

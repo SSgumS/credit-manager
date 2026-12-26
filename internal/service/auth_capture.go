@@ -128,10 +128,12 @@ type pendingAuthCapture struct {
 	usageRequestIDs map[string]struct{}
 	models          []string
 	startedAt       time.Time
-	active          bool
-	ledgerID        string
-	auth            store.AuthIdentity
-	hasAuth         bool
+	// renewedAt is the last heartbeat; only expiry reads it.
+	renewedAt time.Time
+	active    bool
+	ledgerID  string
+	auth      store.AuthIdentity
+	hasAuth   bool
 	// routingMode is the strategy that owns this request's auth selection for
 	// its whole lifetime, so retries never mix CM and CPA-native binding.
 	routingMode string
@@ -279,6 +281,8 @@ type HostUsageObservation struct {
 	Model        string
 	// ServiceTier is the tier the host reports for this execution, if any.
 	ServiceTier string
+	// Failed marks a record of an attempt that did not succeed.
+	Failed bool
 }
 
 // HostUsageMatch reports what a verified observation newly contributed. Callers
@@ -360,7 +364,17 @@ func (s *Service) ObserveHostUsage(obs HostUsageObservation) (HostUsageMatch, bo
 		pending.executorType = executorType
 		match.NewExecutor = true
 	}
-	if upstreamModel := strings.TrimSpace(obs.Model); upstreamModel != "" && (!pending.upstreamModelFromHostUsage || authoritative) && pending.upstreamResponseModel != upstreamModel {
+	upstreamModel := strings.TrimSpace(obs.Model)
+	switch {
+	case upstreamModel == "":
+	case obs.Failed && !carriesUsage:
+		// A failed attempt only fills a gap; the body may still name the backend
+		// that served the request.
+		if pending.upstreamResponseModel == "" {
+			pending.upstreamResponseModel = upstreamModel
+			match.NewModel = true
+		}
+	case (!pending.upstreamModelFromHostUsage || authoritative) && pending.upstreamResponseModel != upstreamModel:
 		pending.upstreamResponseModel = upstreamModel
 		pending.upstreamModelFromHostUsage = true
 		match.NewModel = true
@@ -591,7 +605,7 @@ func (s *Service) pruneAuthPendingLocked(now time.Time) {
 	for id, pending := range s.authPending {
 		if pending == nil {
 			delete(s.authPending, id)
-		} else if now.Sub(pending.startedAt) > authPendingTTL {
+		} else if now.Sub(pending.startedAt) > authPendingTTL && now.Sub(pending.renewedAt) > authPendingTTL {
 			s.retireCaptureLocked(id)
 		}
 	}

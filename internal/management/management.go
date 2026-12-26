@@ -38,6 +38,7 @@ func Routes() []pluginapi.ManagementRoute {
 		{http.MethodPost, "credit-manager/pricing/effective"},
 		{http.MethodPost, "credit-manager/pricing/enabled"},
 		{http.MethodPost, "credit-manager/pricing/delete"},
+		{http.MethodGet, "credit-manager/pricing/unpriced-backends"},
 		{http.MethodGet, "credit-manager/usage"},
 		{http.MethodGet, "credit-manager/usage/summary"},
 		{http.MethodGet, "credit-manager/audit"},
@@ -166,6 +167,8 @@ func Handle(ctx context.Context, req pluginapi.ManagementRequest) (pluginapi.Man
 		return setPricingEnabled(ctx, svc, req.Body)
 	case req.Method == http.MethodPost && path == "credit-manager/pricing/delete":
 		return deletePricing(ctx, svc, req.Body)
+	case req.Method == http.MethodGet && path == "credit-manager/pricing/unpriced-backends":
+		return listUnpricedBackends(ctx, svc)
 	case req.Method == http.MethodGet && path == "credit-manager/usage":
 		return listUsage(ctx, svc, req.Query)
 	case req.Method == http.MethodGet && path == "credit-manager/usage/summary":
@@ -214,6 +217,7 @@ func StopsWithCaller(req pluginapi.ManagementRequest) bool {
 		"credit-manager/callers",
 		"credit-manager/keys",
 		"credit-manager/pricing",
+		"credit-manager/pricing/unpriced-backends",
 		"credit-manager/usage",
 		"credit-manager/usage/summary",
 		"credit-manager/audit",

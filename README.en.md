@@ -248,6 +248,30 @@ Text prices are integer **micro-USD per 1M Tokens**. Image-only models use `bill
 
 `match_kind` accepts `exact`, `glob`, and `regexp`. Higher priority wins; ties are ordered by rule ID. Disabled rules still participate in matching: if the highest-priority matching rule is disabled, the model request is rejected and removed from the public catalog.
 
+#### Pricing aliases by their backend model
+
+A request is priced with the rules in force **when it was reserved**:
+
+1. The requested name has its own rule (its winning rule is not a catch-all): that rule.
+2. Otherwise the own rule of the backend model that served it, with its accounting mode and tiers.
+3. Otherwise the catch-all or the `unknown_policy` default card, if its price is non-zero.
+4. Otherwise $0, marked "No price" in the usage table.
+
+A catch-all is a rule that matches any name (such as `.*` or `*`); broad rules such as `gpt-*` or `devin/*` are own rules. An empty `accounting_mode` is inferred from the name whose rule was used, never from the auth provider. Admission and blocking are unchanged: a disabled catch-all, or no matching rule under `deny`, still rejects at reservation.
+
+- To price an alias by its backend, **delete** its rule; **disabling** it only rejects that name.
+- A disabled backend rule with a price still bills requests served through an alias; a disabled all-zero rule counts as no price.
+- For a name without its own rule, the hold uses the dearest rule among the backends that served it in the last 24 hours (cached 5 minutes per name).
+- Before deleting alias rules, price the backends listed under "Backend models without a price" on the pricing page; give a name that should stay free an explicit $0 rule.
+- Editing or deleting a rule changes no ledger row, counter or period figure; a late host callback is priced with the rules of the reservation time.
+- A billed name whose rule was already deleted before the upgrade is reported as `rule_lost`; creating the rule again with the old price restores its history.
+
+`POST /pricing/effective` also accepts `resolve`: `[{"model": requested, "backend_model": backend or ""}]` (at most 1,000 pairs). Only then does the answer carry `resolved`: `[{model, backend_model, segments}]`. A segment has `until_unix_ms` (exclusive, absent on the last one), `status` (`priced`/`unpriced`/`rule_lost`), `basis` (`requested`/`backend`/`default`/`none`), `rule_id` (may be `null`) and, when `priced`, `priced_model`, `price` and `tiers`. Pick the segment by the event start time; `unpriced` is $0 and `rule_lost` changes no stored amount. Examples: `internal/service/testdata/backend_pricing_cases.json`.
+
+**Rollback:** an older version runs on the upgraded database (triggers keep recording rule history) but prices by requested name only. If alias rules were deleted, create them again before rolling back, or alias requests cost $0. Requests made while rolled back were billed by the old order, although after upgrading again the keeper reads them by the new one.
+
+#### Tiers and missing usage
+
 `tiers` overlay the base price. A `context` tier activates when actual input tokens reach `threshold`; a `service` tier activates from response `service_tier`. Reservation uses only a request-visible service tier and never applies a context tier from a rough Token estimate.
 
 When a text request never yields usable usage, the default does not charge its `max_tokens` estimate: it records zero and can later be repriced from an official host usage callback. A callback is attached only to the reservation it provably belongs to: the same verified `cmk:<kid>` principal plus the scheduler selection (or a unique trace ID with tokens, only for reservations that have no bound selection) that this plugin registered for that request. Model names, timing, or a single pending request never match, and replays, late duplicates of finished requests, and ambiguous callbacks are ignored (consumed identifiers are remembered for a bounded time). Image-only traffic without usage settles from the reserved image count. Set `settlement.missing_usage: release` to release the hold without a charge.

@@ -189,14 +189,22 @@ func WinningPricingRule(rules []PricingRule, model string) (PricingRule, error) 
 		return PricingRule{}, fmt.Errorf("%w: model is required", ErrInvalidArgument)
 	}
 	sorted := append([]PricingRule(nil), rules...)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		if sorted[i].Priority != sorted[j].Priority {
-			return sorted[i].Priority > sorted[j].Priority
+	sortPricingRules(sorted)
+	return firstMatchingRule(sorted, model, ruleMatches)
+}
+
+func sortPricingRules(rules []PricingRule) {
+	sort.SliceStable(rules, func(i, j int) bool {
+		if rules[i].Priority != rules[j].Priority {
+			return rules[i].Priority > rules[j].Priority
 		}
-		return sorted[i].ID < sorted[j].ID
+		return rules[i].ID < rules[j].ID
 	})
+}
+
+func firstMatchingRule(sorted []PricingRule, model string, matches func(PricingRule, string) (bool, error)) (PricingRule, error) {
 	for _, rule := range sorted {
-		matched, err := ruleMatches(rule, model)
+		matched, err := matches(rule, model)
 		if err != nil {
 			return PricingRule{}, err
 		}

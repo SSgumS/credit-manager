@@ -95,7 +95,7 @@ func TestEffectivePricingStatuses(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			snapshot, err := s.EffectivePricingSnapshotFor(ctx, []EffectivePair{{Model: tc.model}}, tc.policy)
+			snapshot, err := s.EffectivePricingSnapshotFor(ctx, []EffectivePair{{Model: tc.model}}, nil, tc.policy)
 			if err != nil {
 				t.Fatalf("snapshot: %v", err)
 			}
@@ -121,7 +121,7 @@ func TestEffectivePricingStatuses(t *testing.T) {
 
 func TestEffectivePricingEmptyInputRevisionOnly(t *testing.T) {
 	s := newTestStore(t)
-	snapshot, err := s.EffectivePricingSnapshotFor(context.Background(), nil, UnknownPricingPolicyInput{Policy: "deny"})
+	snapshot, err := s.EffectivePricingSnapshotFor(context.Background(), nil, nil, UnknownPricingPolicyInput{Policy: "deny"})
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}

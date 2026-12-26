@@ -330,6 +330,14 @@
     '请求模型': { 'zh-TW':'請求模型', en:'Requested', ru:'Запрошено' },
     '上游响应': { 'zh-TW':'上游回應', en:'Upstream', ru:'Апстрим' },
     '模型不一致': { 'zh-TW':'模型不一致', en:'Mismatch', ru:'Несовпадение' },
+    '按后端模型计价': { 'zh-TW':'按後端模型計價', en:'Priced by', ru:'Цена по модели' },
+    '未定价': { 'zh-TW':'未定價', en:'No price', ru:'Нет цены' },
+    '未定价的后端模型（近 7 天）': { 'zh-TW':'未定價的後端模型（近 7 天）', en:'Backend models without a price (last 7 days)', ru:'Модели бэкенда без цены (за 7 дней)' },
+    '后端模型': { 'zh-TW':'後端模型', en:'Backend model', ru:'Модель бэкенда' },
+    '当前计费方式': { 'zh-TW':'目前計費方式', en:'Charged now', ru:'Сейчас оплачивается' },
+    '经别名规则计费': { 'zh-TW':'經別名規則計費', en:'Through an alias rule', ru:'По правилу псевдонима' },
+    '按默认价格计费': { 'zh-TW':'按預設價格計費', en:'At the default price', ru:'По цене по умолчанию' },
+    '费用为 $0': { 'zh-TW':'費用為 $0', en:'Costs $0', ru:'Стоит $0' },
     '疑似版本变体': { 'zh-TW':'疑似版本變體', en:'Variant', ru:'Вариант' },
     '已刷新': { 'zh-TW':'已重新整理', en:'Refreshed', ru:'Обновлено' },
 
@@ -2048,6 +2056,8 @@
     }
     if (tab === 'pricing') {
       await loadOverviewBundle();
+      if (seq !== state.tabLoadSeq) return;
+      await loadUnpricedBackends();
       if (seq !== state.tabLoadSeq) return;
       // Catalog is already fetched on connect; avoid a second models.dev round-trip
       // every time the user revisits this tab.
@@ -4805,11 +4815,27 @@
     return pricingModelPriceAmount(a, ruleA, imageA) - pricingModelPriceAmount(b, ruleB, imageB);
   }
 
+  async function loadUnpricedBackends() {
+    const card = $('unpricedBackends');
+    let items = [];
+    try {
+      items = (await api('GET', 'credit-manager/pricing/unpriced-backends')).items || [];
+    } catch (error) {
+      flash(error.message, false);
+    }
+    const charged = { alias_rule: '经别名规则计费', default: '按默认价格计费', free: '费用为 $0' };
+    card.classList.toggle('hidden', !items.length);
+    $('unpricedBackendsTable').innerHTML = items.length ? '<div class="table-scroll"><table><thead><tr><th>'+esc(t('后端模型'))+'</th><th>'+esc(t('请求模型'))+'</th><th>'+esc(t('请求数'))+'</th><th>'+esc(t('当前计费方式'))+'</th></tr></thead><tbody>' +
+      items.map(item => '<tr><td class="mono">'+esc(item.backend_model)+'</td><td class="mono">'+esc(item.model)+'</td><td>'+esc(item.requests)+'</td><td>'+esc(t(charged[item.charged] || item.charged))+'</td></tr>').join('') +
+      '</tbody></table></div>' : '';
+  }
+
   async function refreshPricingRules() {
     const result = await api('GET', 'credit-manager/pricing');
     const items = result.items || [];
     state.overview = { ...(state.overview || {}), pricing: items };
     renderPricing(items);
+    await loadUnpricedBackends();
   }
 
   async function setModelPricingEnabled(modelID, enabled) {
@@ -5136,17 +5162,28 @@
       const detail = parsed.detail ? '<div class="usage-result-detail'+(normalized === 'cancelled' ? ' is-warn' : '')+'" title="'+esc(parsed.raw)+'">'+esc(parsed.detail)+'</div>' : '';
       return '<td class="usage-result" title="'+esc(title)+'"><div class="usage-result-head"><span class="badge '+badgeClass+'">'+esc(result)+'</span></div>'+detail+'</td>';
     };
+    const flagUnpriced = Boolean(state.overview && state.overview.has_own_price_rule);
+    const usagePricingLine = u => {
+      if (u.pricing_basis === 'backend') {
+        const priced = t('按后端模型计价') + ' ' + String(u.upstream_response_model || '').trim();
+        return '<div class="usage-model-priced" title="'+esc(priced)+'">'+esc(priced)+'</div>';
+      }
+      if (u.pricing_basis === 'none' && flagUnpriced && usageTokens(u) > 0) {
+        return '<div class="usage-model-priced"><span class="badge warn">'+esc(t('未定价'))+'</span></div>';
+      }
+      return '';
+    };
     const usageModelCell = u => {
       const model = String(u.model || '').trim() || '—';
       const upstream = String(u.upstream_response_model || '').trim();
       if (!upstream || u.upstream_model_mismatch !== true) {
-        return '<td class="mono model" title="'+esc(model)+'"><div class="usage-model-request">'+esc(model)+'</div></td>';
+        return '<td class="mono model" title="'+esc(model)+'"><div class="usage-model-request">'+esc(model)+'</div>'+usagePricingLine(u)+'</td>';
       }
       const variant = u.upstream_model_variant === true;
       const label = variant ? t('疑似版本变体') : t('模型不一致');
       const badgeClass = 'warn';
       const title = t('请求模型')+': '+model+'; '+t('上游响应')+': '+upstream;
-      return '<td class="mono model" title="'+esc(title)+'"><div class="usage-model-request">'+esc(model)+'</div><div class="usage-model-upstream">&#8627; '+esc(t('上游响应'))+': '+esc(upstream)+' <span class="badge '+badgeClass+' upstream-model-mismatch">'+esc(label)+'</span></div></td>';
+      return '<td class="mono model" title="'+esc(title)+'"><div class="usage-model-request">'+esc(model)+'</div><div class="usage-model-upstream">&#8627; '+esc(t('上游响应'))+': '+esc(upstream)+' <span class="badge '+badgeClass+' upstream-model-mismatch">'+esc(label)+'</span></div>'+usagePricingLine(u)+'</td>';
     };
 
     $('usageRecent').innerHTML = items.length ? '<div class="table-scroll"><table class="usage-table"><thead><tr><th>时间</th><th>账号</th><th>模型</th><th>来源</th><th>执行器</th><th>结果</th><th>首字延迟</th><th>生成时间</th><th>TPS</th><th>思考强度</th><th>输入</th><th>输出</th><th>思考</th><th>缓存读</th><th>缓存写</th><th>总 Token</th><th>缓存命中</th><th>费用</th></tr></thead><tbody>' +
@@ -6511,6 +6548,7 @@
     state.tabLoadSeq += 1;
     await loadOverviewBundle();
     await loadUsage();
+    if (state.currentTab === 'pricing') await loadUnpricedBackends();
     if (state.currentTab === 'keys') {
       state.keyLoadSeq += 1;
       await loadKeys();

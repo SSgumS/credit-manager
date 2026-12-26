@@ -14,7 +14,7 @@ func TestStopsWithCallerAllowlist(t *testing.T) {
 	const resources = "/v0/resource/plugins/" + service.PluginID
 	allowed := map[string]bool{resources + "/lookup/data": true}
 	for _, path := range []string{
-		"overview", "callers", "keys", "pricing", "usage", "usage/summary", "audit", "balance",
+		"overview", "callers", "keys", "pricing", "pricing/unpriced-backends", "usage", "usage/summary", "audit", "balance",
 		"auth-quotas", "auth-quotas/routing", "auth-quotas/warmup/settings",
 	} {
 		allowed["/v0/management/credit-manager/"+path] = true

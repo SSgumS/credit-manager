@@ -1110,6 +1110,8 @@ html[data-palette="dark"] .list-search::before { filter: brightness(0) invert(1)
 .pricing-layout .pricing-list-header { padding: 14px 18px; margin-bottom: 0; border-bottom: 1px solid var(--line); background: var(--panel); }
 .pricing-list-header .list-heading { flex-basis: 420px; }
 .pricing-layout #pricingTable { padding: 12px 16px 0; }
+.pricing-layout #unpricedBackendsTable { padding: 12px 16px; }
+#unpricedBackends { margin-bottom: 14px; }
 .pricing-layout #pricingPagination { margin: 12px 16px 14px; }
 .pricing-table { width: 100%; min-width: 880px; table-layout: fixed; }
 .pricing-table th:nth-child(1) { width: 22%; }
@@ -1157,6 +1159,7 @@ html[data-palette="dark"] .list-search::before { filter: brightness(0) invert(1)
 .usage-model-upstream { display: flex; align-items: center; gap: 5px; margin-top: 3px; overflow: hidden; color: var(--warn); font-family: var(--font-sans); font-size: .72rem; font-weight: 600; white-space: nowrap; }
 .usage-model-upstream .upstream-model-mismatch { flex: 0 0 auto; padding: 1px 6px; font-size: .64rem; }
 .usage-model-upstream .upstream-model-mismatch::before { display: none; }
+.usage-model-priced { margin-top: 3px; overflow: hidden; color: var(--muted); font-family: var(--font-sans); font-size: .72rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .usage-table td.usage-key { width: 210px; max-width: 210px; white-space: normal; }
 .usage-table .usage-key-label { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
 .usage-table .usage-key-label strong { flex: 1 1 auto; min-width: 0; font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

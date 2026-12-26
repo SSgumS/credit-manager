@@ -161,3 +161,51 @@ func TestPostPricingEffectiveRevisionDeterministic(t *testing.T) {
 		t.Fatalf("revision drifted across identical reads: %s vs %s", a.Revision, b.Revision)
 	}
 }
+
+// A keeper that sends no "resolve" must receive beta05's items unchanged and no
+// new field; one that sends it gets the segments.
+func TestPostPricingEffectiveResolveIsOptIn(t *testing.T) {
+	svc, ctx := openEffectivePricingService(t)
+	post := func(body string) (int, map[string]json.RawMessage) {
+		t.Helper()
+		resp, err := postPricingEffective(ctx, svc, []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal(resp.Body, &out); err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, out
+	}
+
+	_, plain := post(`{"items":[{"provider":"p","model":"any"}]}`)
+	const beta05Items = `[{"provider":"p","model":"any","status":"priced","allowed":true,"rule_id":"bootstrap-all-models",` +
+		`"price":{"input":0,"output":0,"reasoning":0,"cached":0,"cache_read":0,"cache_creation":0}}]`
+	if string(plain["items"]) != beta05Items || len(plain) != 2 {
+		t.Fatalf("answer without resolve = %s", plain)
+	}
+	// Beta05 answers these rules with a revision hashed without the formula marker.
+	const beta05Revision = `"sha256:24965efffa66d25ce5f4e8fe0847ff44d7e8fe4e5c42aac42ccbdce2c76e2902"`
+	if string(plain["revision"]) == beta05Revision {
+		t.Fatal("revision did not change")
+	}
+
+	status, resolved := post(`{"items":[],"resolve":[{"model":"alias","backend_model":""}]}`)
+	const latest = `{"status":"unpriced","basis":"none","rule_id":"bootstrap-all-models"}]}]`
+	const head = `[{"model":"alias","backend_model":"","segments":[`
+	got := string(resolved["resolved"])
+	if status != http.StatusOK || !strings.HasPrefix(got, head) || !strings.HasSuffix(got, latest) {
+		t.Fatalf("status=%d resolved=%s", status, got)
+	}
+	if _, empty := post(`{"resolve":[]}`); string(empty["resolved"]) != "[]" {
+		t.Fatalf("empty resolve = %s", empty["resolved"])
+	}
+	if status, _ := post(`{"resolve":[{"backend_model":"x"}]}`); status != http.StatusBadRequest {
+		t.Fatalf("resolve without model = %d", status)
+	}
+	tooMany := `{"resolve":[` + strings.Repeat(`{"model":"m"},`, 1000) + `{"model":"m"}]}`
+	if status, _ := post(tooMany); status != http.StatusBadRequest {
+		t.Fatalf("1001 resolve pairs = %d", status)
+	}
+}

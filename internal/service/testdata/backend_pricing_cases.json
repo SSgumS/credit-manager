@@ -1,0 +1,1768 @@
+{
+ "description": [
+  "Shared contract of backend-model pricing between Credit Manager and the keeper.",
+  "Money is micro-USD; prices are micro-USD per million tokens. Times are Unix milliseconds.",
+  "rules exist since rules_since_unix_ms; changes apply at at_unix_ms; ledger_before_install lists names billed before install_unix_ms.",
+  "resolve and resolved are the request and response fields of POST pricing/effective after all changes.",
+  "A segment covers times t < until_unix_ms; the last has none. Pick it by the reservation (event start) time.",
+  "status priced: price the tokens with price and tiers, inferring an empty accounting_mode from priced_model with an empty provider.",
+  "status unpriced: cost 0. status rule_lost: change nothing that is stored.",
+  "usage holds raw upstream counters. images is the requested image count, which only Credit Manager knows."
+ ],
+ "scenarios": [
+  {
+   "name": "rules and backends",
+   "install_unix_ms": 1000000,
+   "rules_since_unix_ms": 500000,
+   "unknown_policy": "deny",
+   "ledger_before_install": [],
+   "rules": [
+    {
+     "id": "bootstrap-all-models",
+     "match_kind": "regexp",
+     "pattern": ".*",
+     "priority": 0,
+     "enabled": true,
+     "price": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "claude-opus-5-5",
+     "match_kind": "exact",
+     "pattern": "claude-opus-5-5",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 4000000,
+      "output": 20000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 400000,
+      "cache_creation": 5000000,
+      "accounting_mode": "input_excludes_cache"
+     }
+    },
+    {
+     "id": "gpt-6-2-sol",
+     "match_kind": "exact",
+     "pattern": "gpt-6-2-sol",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 2000000,
+      "output": 8000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 500000,
+      "cache_creation": 0,
+      "accounting_mode": "input_includes_cache"
+     },
+     "tiers": [
+      {
+       "kind": "context",
+       "threshold": 1000000,
+       "price": {
+        "input": 4000000,
+        "output": 16000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      },
+      {
+       "kind": "service",
+       "service": "priority",
+       "price": {
+        "input": 6000000,
+        "output": 24000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "id": "devin-family",
+     "match_kind": "glob",
+     "pattern": "devin/*",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 1000000,
+      "output": 2000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "claude-haiku",
+     "match_kind": "exact",
+     "pattern": "claude-haiku",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 1000000,
+      "output": 5000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 100000,
+      "cache_creation": 1250000
+     }
+    },
+    {
+     "id": "high",
+     "match_kind": "exact",
+     "pattern": "high",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 8000000,
+      "output": 40000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0,
+      "accounting_mode": "input_excludes_cache"
+     }
+    },
+    {
+     "id": "devin/gpt-6-1-sol",
+     "match_kind": "exact",
+     "pattern": "devin/gpt-6-1-sol",
+     "priority": 20,
+     "enabled": false,
+     "price": {
+      "input": 3000000,
+      "output": 9000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "swe-2",
+     "match_kind": "exact",
+     "pattern": "swe-2",
+     "priority": 10,
+     "enabled": false,
+     "price": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "painter-1",
+     "match_kind": "exact",
+     "pattern": "painter-1",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0,
+      "billing_mode": "per_image",
+      "per_image": 40000
+     }
+    }
+   ],
+   "changes": [],
+   "resolve": [
+    {
+     "model": "high",
+     "backend_model": "claude-opus-5-5"
+    },
+    {
+     "model": "xhigh",
+     "backend_model": "claude-opus-5-5"
+    },
+    {
+     "model": "med",
+     "backend_model": "gpt-6-2-sol"
+    },
+    {
+     "model": "low",
+     "backend_model": "devin/flash"
+    },
+    {
+     "model": "med",
+     "backend_model": "longcat"
+    },
+    {
+     "model": "low",
+     "backend_model": "devin/gpt-6-1-sol"
+    },
+    {
+     "model": "med",
+     "backend_model": "swe-2"
+    },
+    {
+     "model": "med",
+     "backend_model": ""
+    },
+    {
+     "model": "xhigh",
+     "backend_model": "claude-haiku"
+    },
+    {
+     "model": "draw",
+     "backend_model": "painter-1"
+    }
+   ],
+   "resolved": [
+    {
+     "model": "high",
+     "backend_model": "claude-opus-5-5",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "requested",
+       "rule_id": "high",
+       "priced_model": "high",
+       "price": {
+        "input": 8000000,
+        "output": 40000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0,
+        "accounting_mode": "input_excludes_cache"
+       }
+      }
+     ]
+    },
+    {
+     "model": "xhigh",
+     "backend_model": "claude-opus-5-5",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models",
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "claude-opus-5-5",
+       "priced_model": "claude-opus-5-5",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 400000,
+        "cache_creation": 5000000,
+        "accounting_mode": "input_excludes_cache"
+       }
+      }
+     ]
+    },
+    {
+     "model": "med",
+     "backend_model": "gpt-6-2-sol",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models",
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "gpt-6-2-sol",
+       "priced_model": "gpt-6-2-sol",
+       "price": {
+        "input": 2000000,
+        "output": 8000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 500000,
+        "cache_creation": 0,
+        "accounting_mode": "input_includes_cache"
+       },
+       "tiers": [
+        {
+         "kind": "context",
+         "threshold": 1000000,
+         "price": {
+          "input": 4000000,
+          "output": 16000000,
+          "reasoning": 0,
+          "cached": 0,
+          "cache_read": 0,
+          "cache_creation": 0
+         }
+        },
+        {
+         "kind": "service",
+         "service": "priority",
+         "price": {
+          "input": 6000000,
+          "output": 24000000,
+          "reasoning": 0,
+          "cached": 0,
+          "cache_read": 0,
+          "cache_creation": 0
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "model": "low",
+     "backend_model": "devin/flash",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models",
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "devin-family",
+       "priced_model": "devin/flash",
+       "price": {
+        "input": 1000000,
+        "output": 2000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "model": "med",
+     "backend_model": "longcat",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models"
+      }
+     ]
+    },
+    {
+     "model": "low",
+     "backend_model": "devin/gpt-6-1-sol",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models",
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "devin/gpt-6-1-sol",
+       "priced_model": "devin/gpt-6-1-sol",
+       "price": {
+        "input": 3000000,
+        "output": 9000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "model": "med",
+     "backend_model": "swe-2",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models"
+      }
+     ]
+    },
+    {
+     "model": "med",
+     "backend_model": "",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models"
+      }
+     ]
+    },
+    {
+     "model": "xhigh",
+     "backend_model": "claude-haiku",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models",
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "claude-haiku",
+       "priced_model": "claude-haiku",
+       "price": {
+        "input": 1000000,
+        "output": 5000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 100000,
+        "cache_creation": 1250000
+       }
+      }
+     ]
+    },
+    {
+     "model": "draw",
+     "backend_model": "painter-1",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models",
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "painter-1",
+       "priced_model": "painter-1",
+       "price": {
+        "input": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0,
+        "billing_mode": "per_image",
+        "per_image": 40000
+       }
+      }
+     ]
+    }
+   ],
+   "requests": [
+    {
+     "name": "own rule wins over the backend",
+     "reserved_at_unix_ms": 1500000,
+     "model": "high",
+     "backend_model": "claude-opus-5-5",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 1000000,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "requested",
+      "rule_id": "high",
+      "priced_model": "high",
+      "cost_micro_usd": 48000000
+     }
+    },
+    {
+     "name": "alias to Claude, cache excluded from input",
+     "reserved_at_unix_ms": 1500000,
+     "model": "xhigh",
+     "backend_model": "claude-opus-5-5",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 2000000,
+      "cache_creation": 1000000
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "claude-opus-5-5",
+      "priced_model": "claude-opus-5-5",
+      "cost_micro_usd": 29800000
+     }
+    },
+    {
+     "name": "alias to Codex, cache included in input",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "gpt-6-2-sol",
+     "usage": {
+      "input": 900000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 500000,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "gpt-6-2-sol",
+      "priced_model": "gpt-6-2-sol",
+      "cost_micro_usd": 9050000
+     }
+    },
+    {
+     "name": "context tier of the backend",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "gpt-6-2-sol",
+     "usage": {
+      "input": 1500000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 500000,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "gpt-6-2-sol",
+      "priced_model": "gpt-6-2-sol",
+      "cost_micro_usd": 20250000
+     }
+    },
+    {
+     "name": "service tier of the backend",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "gpt-6-2-sol",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "priority",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "gpt-6-2-sol",
+      "priced_model": "gpt-6-2-sol",
+      "cost_micro_usd": 30000000
+     }
+    },
+    {
+     "name": "broad glob backend",
+     "reserved_at_unix_ms": 1500000,
+     "model": "low",
+     "backend_model": "devin/flash",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "devin-family",
+      "priced_model": "devin/flash",
+      "cost_micro_usd": 3000000
+     }
+    },
+    {
+     "name": "catch-all at zero",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "longcat",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "unpriced",
+      "basis": "none",
+      "rule_id": "bootstrap-all-models",
+      "cost_micro_usd": 0
+     }
+    },
+    {
+     "name": "disabled backend with a price",
+     "reserved_at_unix_ms": 1500000,
+     "model": "low",
+     "backend_model": "devin/gpt-6-1-sol",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "devin/gpt-6-1-sol",
+      "priced_model": "devin/gpt-6-1-sol",
+      "cost_micro_usd": 12000000
+     }
+    },
+    {
+     "name": "disabled backend at zero",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "swe-2",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "unpriced",
+      "basis": "none",
+      "rule_id": "bootstrap-all-models",
+      "cost_micro_usd": 0
+     }
+    },
+    {
+     "name": "missing backend",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "unpriced",
+      "basis": "none",
+      "rule_id": "bootstrap-all-models",
+      "cost_micro_usd": 0
+     }
+    },
+    {
+     "name": "empty accounting mode follows the priced name",
+     "reserved_at_unix_ms": 1500000,
+     "model": "xhigh",
+     "backend_model": "claude-haiku",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 1000000,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "claude-haiku",
+      "priced_model": "claude-haiku",
+      "cost_micro_usd": 6100000
+     }
+    },
+    {
+     "name": "per-image backend",
+     "reserved_at_unix_ms": 1500000,
+     "model": "draw",
+     "backend_model": "painter-1",
+     "usage": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "painter-1",
+      "priced_model": "painter-1",
+      "cost_micro_usd": 120000
+     },
+     "images": 3
+    },
+    {
+     "name": "alias before install keeps the requested name",
+     "reserved_at_unix_ms": 900000,
+     "model": "xhigh",
+     "backend_model": "claude-opus-5-5",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "unpriced",
+      "basis": "none",
+      "rule_id": "bootstrap-all-models",
+      "cost_micro_usd": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "catch-all with a price",
+   "install_unix_ms": 1000000,
+   "rules_since_unix_ms": 500000,
+   "unknown_policy": "deny",
+   "ledger_before_install": [],
+   "rules": [
+    {
+     "id": "bootstrap-all-models",
+     "match_kind": "regexp",
+     "pattern": ".*",
+     "priority": 0,
+     "enabled": true,
+     "price": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "claude-opus-5-5",
+     "match_kind": "exact",
+     "pattern": "claude-opus-5-5",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 4000000,
+      "output": 20000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 400000,
+      "cache_creation": 5000000,
+      "accounting_mode": "input_excludes_cache"
+     }
+    }
+   ],
+   "changes": [],
+   "resolve": [
+    {
+     "model": "med",
+     "backend_model": "longcat"
+    },
+    {
+     "model": "med",
+     "backend_model": "claude-opus-5-5"
+    }
+   ],
+   "resolved": [
+    {
+     "model": "med",
+     "backend_model": "longcat",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "default",
+       "rule_id": "bootstrap-all-models",
+       "priced_model": "med",
+       "price": {
+        "input": 1000000,
+        "output": 1000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "model": "med",
+     "backend_model": "claude-opus-5-5",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "default",
+       "rule_id": "bootstrap-all-models",
+       "priced_model": "med",
+       "price": {
+        "input": 1000000,
+        "output": 1000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "claude-opus-5-5",
+       "priced_model": "claude-opus-5-5",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 400000,
+        "cache_creation": 5000000,
+        "accounting_mode": "input_excludes_cache"
+       }
+      }
+     ]
+    }
+   ],
+   "requests": [
+    {
+     "name": "backend without a price pays the catch-all",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "longcat",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "default",
+      "rule_id": "bootstrap-all-models",
+      "priced_model": "med",
+      "cost_micro_usd": 2000000
+     }
+    },
+    {
+     "name": "backend rule beats a priced catch-all",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "claude-opus-5-5",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "claude-opus-5-5",
+      "priced_model": "claude-opus-5-5",
+      "cost_micro_usd": 24000000
+     }
+    },
+    {
+     "name": "priced catch-all before install",
+     "reserved_at_unix_ms": 900000,
+     "model": "med",
+     "backend_model": "claude-opus-5-5",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "default",
+      "rule_id": "bootstrap-all-models",
+      "priced_model": "med",
+      "cost_micro_usd": 2000000
+     }
+    }
+   ]
+  },
+  {
+   "name": "default card",
+   "install_unix_ms": 1000000,
+   "rules_since_unix_ms": 500000,
+   "unknown_policy": "default",
+   "ledger_before_install": [],
+   "rules": [
+    {
+     "id": "claude-opus-5-5",
+     "match_kind": "exact",
+     "pattern": "claude-opus-5-5",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 4000000,
+      "output": 20000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 400000,
+      "cache_creation": 5000000,
+      "accounting_mode": "input_excludes_cache"
+     }
+    }
+   ],
+   "changes": [],
+   "resolve": [
+    {
+     "model": "med",
+     "backend_model": "longcat"
+    },
+    {
+     "model": "med",
+     "backend_model": "claude-opus-5-5"
+    }
+   ],
+   "resolved": [
+    {
+     "model": "med",
+     "backend_model": "longcat",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "default",
+       "rule_id": null,
+       "priced_model": "med",
+       "price": {
+        "input": 3000000,
+        "output": 3000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "model": "med",
+     "backend_model": "claude-opus-5-5",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "default",
+       "rule_id": null,
+       "priced_model": "med",
+       "price": {
+        "input": 3000000,
+        "output": 3000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "claude-opus-5-5",
+       "priced_model": "claude-opus-5-5",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 400000,
+        "cache_creation": 5000000,
+        "accounting_mode": "input_excludes_cache"
+       }
+      }
+     ]
+    }
+   ],
+   "requests": [
+    {
+     "name": "backend without a price pays the default card",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "longcat",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "default",
+      "rule_id": null,
+      "priced_model": "med",
+      "cost_micro_usd": 6000000
+     }
+    },
+    {
+     "name": "backend rule beats the default card",
+     "reserved_at_unix_ms": 1500000,
+     "model": "med",
+     "backend_model": "claude-opus-5-5",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "claude-opus-5-5",
+      "priced_model": "claude-opus-5-5",
+      "cost_micro_usd": 24000000
+     }
+    }
+   ],
+   "default_price": {
+    "input": 3000000,
+    "output": 3000000,
+    "reasoning": 0,
+    "cached": 0,
+    "cache_read": 0,
+    "cache_creation": 0
+   }
+  },
+  {
+   "name": "deletion and edit",
+   "install_unix_ms": 1000000,
+   "rules_since_unix_ms": 500000,
+   "unknown_policy": "deny",
+   "ledger_before_install": [],
+   "rules": [
+    {
+     "id": "bootstrap-all-models",
+     "match_kind": "regexp",
+     "pattern": ".*",
+     "priority": 0,
+     "enabled": true,
+     "price": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "real",
+     "match_kind": "exact",
+     "pattern": "real",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 4000000,
+      "output": 20000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "xhigh",
+     "match_kind": "exact",
+     "pattern": "xhigh",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 8000000,
+      "output": 40000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    }
+   ],
+   "changes": [
+    {
+     "at_unix_ms": 2000000,
+     "action": "delete",
+     "id": "xhigh"
+    },
+    {
+     "at_unix_ms": 3000000,
+     "action": "put",
+     "rule": {
+      "id": "real",
+      "match_kind": "exact",
+      "pattern": "real",
+      "priority": 10,
+      "enabled": true,
+      "price": {
+       "input": 5000000,
+       "output": 25000000,
+       "reasoning": 0,
+       "cached": 0,
+       "cache_read": 0,
+       "cache_creation": 0
+      }
+     }
+    },
+    {
+     "at_unix_ms": 4000000,
+     "action": "put",
+     "rule": {
+      "id": "real",
+      "match_kind": "exact",
+      "pattern": "real",
+      "priority": 10,
+      "enabled": true,
+      "price": {
+       "input": 5000000,
+       "output": 25000000,
+       "reasoning": 0,
+       "cached": 0,
+       "cache_read": 0,
+       "cache_creation": 0
+      }
+     }
+    }
+   ],
+   "resolve": [
+    {
+     "model": "xhigh",
+     "backend_model": "real"
+    },
+    {
+     "model": "med",
+     "backend_model": "real"
+    },
+    {
+     "model": "real",
+     "backend_model": "real"
+    }
+   ],
+   "resolved": [
+    {
+     "model": "xhigh",
+     "backend_model": "real",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "requested",
+       "rule_id": "xhigh",
+       "priced_model": "xhigh",
+       "price": {
+        "input": 8000000,
+        "output": 40000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 2000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 3000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 5000000,
+        "output": 25000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "model": "med",
+     "backend_model": "real",
+     "segments": [
+      {
+       "status": "unpriced",
+       "basis": "none",
+       "rule_id": "bootstrap-all-models",
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 3000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 5000000,
+        "output": 25000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "model": "real",
+     "backend_model": "real",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "requested",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 3000000
+      },
+      {
+       "status": "priced",
+       "basis": "requested",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 5000000,
+        "output": 25000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    }
+   ],
+   "requests": [
+    {
+     "name": "before install",
+     "reserved_at_unix_ms": 900000,
+     "model": "xhigh",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "requested",
+      "rule_id": "xhigh",
+      "priced_model": "xhigh",
+      "cost_micro_usd": 48000000
+     }
+    },
+    {
+     "name": "before the deletion",
+     "reserved_at_unix_ms": 1500000,
+     "model": "xhigh",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "requested",
+      "rule_id": "xhigh",
+      "priced_model": "xhigh",
+      "cost_micro_usd": 48000000
+     }
+    },
+    {
+     "name": "after the deletion",
+     "reserved_at_unix_ms": 2500000,
+     "model": "xhigh",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "real",
+      "priced_model": "real",
+      "cost_micro_usd": 24000000
+     }
+    },
+    {
+     "name": "before the edit",
+     "reserved_at_unix_ms": 2500000,
+     "model": "med",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "real",
+      "priced_model": "real",
+      "cost_micro_usd": 24000000
+     }
+    },
+    {
+     "name": "after the edit",
+     "reserved_at_unix_ms": 3500000,
+     "model": "med",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "real",
+      "priced_model": "real",
+      "cost_micro_usd": 30000000
+     }
+    },
+    {
+     "name": "own rule after the edit",
+     "reserved_at_unix_ms": 3500000,
+     "model": "real",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "requested",
+      "rule_id": "real",
+      "priced_model": "real",
+      "cost_micro_usd": 30000000
+     }
+    }
+   ]
+  },
+  {
+   "name": "lost rules",
+   "install_unix_ms": 1000000,
+   "rules_since_unix_ms": 500000,
+   "unknown_policy": "deny",
+   "ledger_before_install": [
+    {
+     "model": "lost",
+     "cost_micro_usd": 5
+    },
+    {
+     "model": "lost-restored",
+     "cost_micro_usd": 5
+    }
+   ],
+   "rules": [
+    {
+     "id": "bootstrap-all-models",
+     "match_kind": "regexp",
+     "pattern": ".*",
+     "priority": 0,
+     "enabled": true,
+     "price": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    },
+    {
+     "id": "real",
+     "match_kind": "exact",
+     "pattern": "real",
+     "priority": 10,
+     "enabled": true,
+     "price": {
+      "input": 4000000,
+      "output": 20000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     }
+    }
+   ],
+   "changes": [
+    {
+     "at_unix_ms": 2000000,
+     "action": "put",
+     "rule": {
+      "id": "lost-restored",
+      "match_kind": "exact",
+      "pattern": "lost-restored",
+      "priority": 10,
+      "enabled": true,
+      "price": {
+       "input": 2000000,
+       "output": 2000000,
+       "reasoning": 0,
+       "cached": 0,
+       "cache_read": 0,
+       "cache_creation": 0
+      }
+     }
+    },
+    {
+     "at_unix_ms": 3000000,
+     "action": "delete",
+     "id": "lost-restored"
+    }
+   ],
+   "resolve": [
+    {
+     "model": "lost",
+     "backend_model": "real"
+    },
+    {
+     "model": "lost-restored",
+     "backend_model": "real"
+    }
+   ],
+   "resolved": [
+    {
+     "model": "lost",
+     "backend_model": "real",
+     "segments": [
+      {
+       "status": "rule_lost",
+       "basis": "none",
+       "rule_id": null,
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    },
+    {
+     "model": "lost-restored",
+     "backend_model": "real",
+     "segments": [
+      {
+       "status": "priced",
+       "basis": "requested",
+       "rule_id": "lost-restored",
+       "priced_model": "lost-restored",
+       "price": {
+        "input": 2000000,
+        "output": 2000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 1000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 2000000
+      },
+      {
+       "status": "priced",
+       "basis": "requested",
+       "rule_id": "lost-restored",
+       "priced_model": "lost-restored",
+       "price": {
+        "input": 2000000,
+        "output": 2000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       },
+       "until_unix_ms": 3000000
+      },
+      {
+       "status": "priced",
+       "basis": "backend",
+       "rule_id": "real",
+       "priced_model": "real",
+       "price": {
+        "input": 4000000,
+        "output": 20000000,
+        "reasoning": 0,
+        "cached": 0,
+        "cache_read": 0,
+        "cache_creation": 0
+       }
+      }
+     ]
+    }
+   ],
+   "requests": [
+    {
+     "name": "lost rule",
+     "reserved_at_unix_ms": 900000,
+     "model": "lost",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "rule_lost",
+      "basis": "none",
+      "rule_id": null
+     }
+    },
+    {
+     "name": "lost name after install",
+     "reserved_at_unix_ms": 1500000,
+     "model": "lost",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "real",
+      "priced_model": "real",
+      "cost_micro_usd": 24000000
+     }
+    },
+    {
+     "name": "lost rule restored",
+     "reserved_at_unix_ms": 900000,
+     "model": "lost-restored",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "requested",
+      "rule_id": "lost-restored",
+      "priced_model": "lost-restored",
+      "cost_micro_usd": 4000000
+     }
+    },
+    {
+     "name": "between install and restore",
+     "reserved_at_unix_ms": 1500000,
+     "model": "lost-restored",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "real",
+      "priced_model": "real",
+      "cost_micro_usd": 24000000
+     }
+    },
+    {
+     "name": "while restored",
+     "reserved_at_unix_ms": 2500000,
+     "model": "lost-restored",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "requested",
+      "rule_id": "lost-restored",
+      "priced_model": "lost-restored",
+      "cost_micro_usd": 4000000
+     }
+    },
+    {
+     "name": "after the restored rule is deleted again",
+     "reserved_at_unix_ms": 3500000,
+     "model": "lost-restored",
+     "backend_model": "real",
+     "usage": {
+      "input": 1000000,
+      "output": 1000000,
+      "reasoning": 0,
+      "cached": 0,
+      "cache_read": 0,
+      "cache_creation": 0
+     },
+     "service_tier": "",
+     "expected": {
+      "status": "priced",
+      "basis": "backend",
+      "rule_id": "real",
+      "priced_model": "real",
+      "cost_micro_usd": 24000000
+     }
+    }
+   ]
+  }
+ ]
+}

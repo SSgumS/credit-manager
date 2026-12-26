@@ -47,6 +47,8 @@ type Service struct {
 	tombstones         *usageTombstones
 	warmupHolds        map[string]store.AuthIdentity
 	cleanupMu          sync.Mutex
+	backendsMu         sync.Mutex
+	backends           map[string]recentBackends
 	lastCleanup        time.Time
 	authQuotaMu        sync.RWMutex
 	authQuotaSource    AuthQuotaSource

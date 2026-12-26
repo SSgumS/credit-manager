@@ -28,6 +28,9 @@ func (s *Service) ensureBootstrap(ctx context.Context) error {
 	if err := s.ensureBootstrapPricing(ctx); err != nil {
 		return err
 	}
+	if err := s.store.FillLostPricingNames(ctx, s.PricingPolicy()); err != nil {
+		return fmt.Errorf("record lost pricing names: %w", err)
+	}
 	enabled, err := s.store.EnsureFollowPlanCycle(ctx, s.cfg.AuthQuota.FollowPlanCycle)
 	if err != nil {
 		return fmt.Errorf("bootstrap plan cycle: %w", err)

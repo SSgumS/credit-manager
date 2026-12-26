@@ -522,7 +522,13 @@ var migrations = []migration{
 		version: 36,
 		name:    "auth quota history generation",
 		up:      authQuotaHistoryGenerationStatements(),
-	}}
+	},
+	{
+		version: pricingBasisMigration,
+		name:    "backend model pricing",
+		up:      backendPricingStatements(),
+	},
+}
 
 // Migrate applies every pending migration transactionally.
 func Migrate(ctx context.Context, db *sql.DB) error {
@@ -578,4 +584,24 @@ func applyMigration(ctx context.Context, db *sql.DB, m migration) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// backendPricingStatements keeps every replaced or deleted rule through
+// triggers, so that an older binary run after a rollback records them too.
+func backendPricingStatements() []string {
+	const columns = `id, match_kind, pattern, priority, input_per_mtok_micro_usd, output_per_mtok_micro_usd, reasoning_per_mtok_micro_usd,
+	cached_per_mtok_micro_usd, cache_read_per_mtok_micro_usd, cache_creation_per_mtok_micro_usd,
+	accounting_mode, billing_mode, per_image_micro_usd, tiers_json, enabled, created_at_unix_ms, updated_at_unix_ms`
+	const old = `OLD.id, OLD.match_kind, OLD.pattern, OLD.priority, OLD.input_per_mtok_micro_usd, OLD.output_per_mtok_micro_usd, OLD.reasoning_per_mtok_micro_usd, OLD.cached_per_mtok_micro_usd, OLD.cache_read_per_mtok_micro_usd, OLD.cache_creation_per_mtok_micro_usd, OLD.accounting_mode, OLD.billing_mode, OLD.per_image_micro_usd, OLD.tiers_json, OLD.enabled, OLD.created_at_unix_ms, OLD.updated_at_unix_ms`
+	return []string{
+		`ALTER TABLE usage_ledger ADD COLUMN pricing_basis TEXT`,
+		`CREATE TABLE pricing_rule_versions AS SELECT ` + columns + `, updated_at_unix_ms AS retired_at_unix_ms FROM pricing_rules WHERE 0`,
+		`CREATE TRIGGER pricing_rules_keep_updated AFTER UPDATE ON pricing_rules BEGIN
+			INSERT INTO pricing_rule_versions(` + columns + `, retired_at_unix_ms) VALUES (` + old + `, NEW.updated_at_unix_ms);
+		END`,
+		`CREATE TRIGGER pricing_rules_keep_deleted AFTER DELETE ON pricing_rules BEGIN
+			INSERT INTO pricing_rule_versions(` + columns + `, retired_at_unix_ms) VALUES (` + old + `, CAST(unixepoch('subsec') * 1000 AS INTEGER));
+		END`,
+		`CREATE TABLE pricing_lost_names (model TEXT PRIMARY KEY)`,
+	}
 }

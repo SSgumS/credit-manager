@@ -48,3 +48,10 @@ func TestDecodeHostUsageRecordReadsTokenBreakdown(t *testing.T) {
 		t.Fatalf("record = %#v ok=%v", record, ok)
 	}
 }
+
+func TestDecodeHostUsageRecordKeepsFailed(t *testing.T) {
+	record, ok := decodeHostUsageRecord([]byte(`{"Model":"m","Failed":true}`))
+	if !ok || !record.Failed {
+		t.Fatalf("record = %+v ok=%v", record, ok)
+	}
+}
