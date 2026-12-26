@@ -373,7 +373,7 @@ func TestUsageRollupsMatchLegacyAfterMigratingPopulatedDatabase(t *testing.T) {
 	if err := Migrate(ctx, db); err != nil {
 		t.Fatalf("migrate populated database: %v", err)
 	}
-	st := &Store{db: db}
+	st := &Store{db: &observedDB{DB: db, observer: newOperationObserver()}}
 	assertUsageRollupsMatchLegacy(t, st)
 	var afterCount, afterCost int64
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(1), SUM(cost_micro_usd) FROM usage_ledger`).Scan(&afterCount, &afterCost); err != nil {

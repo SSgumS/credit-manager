@@ -70,7 +70,7 @@ The lookup order matches CLIProxyAPI's built-in `api-keys` provider: `Authorizat
 
 | Component | Requirement |
 |---|---|
-| CLIProxyAPI | `v8.0.0+` required (console model discovery uses `/v8/management`), with working upstream credentials; matching HTTP status on streamed refusals needs `v8.0.42+` (older hosts return 500 with the same JSON body) |
+| CLIProxyAPI | `v8.0.0+` required (console model discovery uses `/v8/management`), with working upstream credentials; matching HTTP status on streamed refusals needs `v8.0.42+` (older hosts return 500 with the same JSON body); cancelling abandoned reads needs `v8.1.8+`; a cancel that arrives before the read starts can be missed, and that read then runs to completion as it did before this feature |
 | Late usage under plugin routing | CPA `v8.0.44+`; older hosts send no selection ID, so late usage callbacks are ignored |
 | Go | `1.26+` |
 | C toolchain | `gcc` or `clang`; Windows also supports Zig's `zig cc` |
@@ -367,3 +367,4 @@ go run ./scripts/smoke_ledger.go
 | Does missing usage charge `max_tokens`? | Not for text by default. It records zero and can later be repriced by an official usage callback. |
 | The sidebar entry is missing | Confirm the plugin is enabled, the deployed library contains Resources, and the host was restarted after a DLL replacement. |
 | An old Key cannot be revealed | It may predate recoverable storage. Rotate it to mint a revealable replacement. |
+| `slow database operation` warning in the CPA log | A database operation spent more than 3 s waiting plus running. A long `ran` time names the operation holding the only connection; long `waited` or `gave up` lines are operations queued behind it. |
