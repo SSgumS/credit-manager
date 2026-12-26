@@ -139,7 +139,16 @@
     '全选': { 'zh-TW':'全選', en:'Select all', ru:'Выбрать все' },
     '标签': { 'zh-TW':'標籤', en:'Label', ru:'Метка' },
     '限额': { 'zh-TW':'限額', en:'Limit', ru:'Лимит' },
-    '已用 / 剩余': { 'zh-TW':'已用 / 剩餘', en:'Used / remaining', ru:'Расход / остаток' },
+    '总重置后已用 / 剩余': { 'zh-TW':'總重置後已用 / 剩餘', en:'Spent since total reset / remaining', ru:'Расход с общего сброса / остаток' },
+    '每周起始：周日 00:00 UTC': { 'zh-TW':'每週起始：週日 00:00 UTC', en:'Week starts Sunday 00:00 UTC', ru:'Неделя: воскресенье, 00:00 UTC' },
+    '每周起始：周一 00:00 UTC': { 'zh-TW':'每週起始：週一 00:00 UTC', en:'Week starts Monday 00:00 UTC', ru:'Неделя: понедельник, 00:00 UTC' },
+    '每周起始：周二 00:00 UTC': { 'zh-TW':'每週起始：週二 00:00 UTC', en:'Week starts Tuesday 00:00 UTC', ru:'Неделя: вторник, 00:00 UTC' },
+    '每周起始：周三 00:00 UTC': { 'zh-TW':'每週起始：週三 00:00 UTC', en:'Week starts Wednesday 00:00 UTC', ru:'Неделя: среда, 00:00 UTC' },
+    '每周起始：周四 00:00 UTC': { 'zh-TW':'每週起始：週四 00:00 UTC', en:'Week starts Thursday 00:00 UTC', ru:'Неделя: четверг, 00:00 UTC' },
+    '每周起始：周五 00:00 UTC': { 'zh-TW':'每週起始：週五 00:00 UTC', en:'Week starts Friday 00:00 UTC', ru:'Неделя: пятница, 00:00 UTC' },
+    '每周起始：周六 00:00 UTC': { 'zh-TW':'每週起始：週六 00:00 UTC', en:'Week starts Saturday 00:00 UTC', ru:'Неделя: суббота, 00:00 UTC' },
+    '每周起始日（00:00 UTC）': { 'zh-TW':'每週起始日（00:00 UTC）', en:'Week starts on (00:00 UTC)', ru:'Начало недели (00:00 UTC)' },
+    '更改每周起始日？本周用量会立即重新计算：可能减少而放出额外额度，也可能增加而使密钥被限制。': { 'zh-TW':'變更每週起始日？本週用量會立即重新計算：可能減少而放出額外額度，也可能增加而使密鑰被限制。', en:'Change the week start day? Current-week usage is recounted at once: it can fall and give extra allowance, or rise and block a key.', ru:'Изменить начало недели? Расход за текущую неделю пересчитывается сразу: он может уменьшиться и дать дополнительный лимит или вырасти и заблокировать ключ.' },
     '状态': { 'zh-TW':'狀態', en:'Status', ru:'Статус' },
     '操作': { 'zh-TW':'操作', en:'Actions', ru:'Действия' },
     '启用': { 'zh-TW':'啟用', en:'Enable', ru:'Включить' },
@@ -536,6 +545,8 @@
     currentTab: 'overview',
     tabLoadSeq: 0,
     keyLoadSeq: 0,
+    keysPage: null,
+    weekStartDay: 1,
     modelShareMetric: 'requests',
     modelRankMetric: 'value',
     tokenTrendGrain: 'day',
@@ -905,6 +916,47 @@
     }
   }
 
+  function showWeekStartDay(day) {
+    state.weekStartDay = day;
+    const select = $('keyWeekStartDay');
+    if (!select) return;
+    select.value = String(day);
+    select.disabled = false;
+    refreshCustomControl(select);
+  }
+
+  async function changeWeekStartDay() {
+    const select = $('keyWeekStartDay');
+    const day = Number(select.value);
+    if (day === state.weekStartDay) return;
+    if (!confirm(t('更改每周起始日？本周用量会立即重新计算：可能减少而放出额外额度，也可能增加而使密钥被限制。'))) {
+      showWeekStartDay(state.weekStartDay);
+      return;
+    }
+    try {
+      await api('POST', 'credit-manager/keys/week-start', { week_start_day: day });
+    } catch (e) {
+      showWeekStartDay(state.weekStartDay);
+      flash(e.message, false);
+      return;
+    }
+    // The server already enforces the new week, even if the reload below fails.
+    forgetWeeklyUsage(day);
+    try {
+      await loadKeys();
+      flash(t('已保存'), true);
+    } catch (e) {
+      flash(e.message, false);
+    }
+  }
+
+  function forgetWeeklyUsage(day) {
+    state.weekStartDay = day;
+    if (!state.keysPage) return;
+    const items = (state.keysPage.items || []).map(({ weekly_used_micro_usd, ...key }) => key);
+    renderKeys(items, { ...state.keysPage, items, week_start_day: day }, true);
+  }
+
   function refreshDisplayUnits() {
     if (state.overview) {
       renderOverview(state.overview);
@@ -913,6 +965,8 @@
     } else if (state.keys && state.keys.length) {
       renderKeys(state.keys);
     }
+    // The overview payload has no period usage; restore the Keys page response.
+    if (state.keysPage) renderKeys(state.keysPage.items || [], state.keysPage, true);
     if (state.usageSummary || state.usageRecent) {
       renderUsage(state.usageSummary || {}, state.usageRecent || {});
     }
@@ -2520,6 +2574,8 @@
       if (target) target.textContent = '';
     });
     if ($('btnResetAllKeySpend')) $('btnResetAllKeySpend').disabled = true;
+    state.keysPage = null;
+    if ($('keyWeekStartDay')) $('keyWeekStartDay').disabled = true;
   }
 
   function resetDataBoundFilters() {
@@ -3171,6 +3227,10 @@
       state.keyPageSize = Number(pageData.page_size || state.keyPageSize);
     }
     const total = Number(pageData.total || 0);
+    if (pageData.week_start_day != null) {
+      state.keysPage = pageData;
+      showWeekStartDay(Number(pageData.week_start_day));
+    }
 
     if ($('keysCount')) {
       $('keysCount').textContent = total.toLocaleString();
@@ -3211,9 +3271,18 @@
       const quota = Number(k.quota_micro_usd || 0);
       const used = Number(k.settled_spend_micro_usd || 0);
       const periods = [];
-      if (Number(k.daily_quota_micro_usd || 0) > 0) periods.push('<span><span>'+esc(t('日'))+'</span> '+esc(limitText(k.daily_quota_micro_usd))+'</span>');
-      if (Number(k.weekly_quota_micro_usd || 0) > 0) periods.push('<span><span>'+esc(t('周'))+'</span> '+esc(limitText(k.weekly_quota_micro_usd))+'</span>');
-      if (Number(k.monthly_quota_micro_usd || 0) > 0) periods.push('<span><span>'+esc(t('月'))+'</span> '+esc(limitText(k.monthly_quota_micro_usd))+'</span>');
+      // Keys from the overview payload carry no period usage; show only the limit for them.
+      const periodChip = (name, periodUsed, periodQuota) => {
+        const limit = Number(periodQuota || 0);
+        if (limit <= 0) return;
+        const known = periodUsed != null;
+        const ratio = known ? (Number(periodUsed) / limit) * 100 : 0;
+        const tone = ratio >= 90 ? 'danger' : (ratio >= 70 ? 'warn' : '');
+        periods.push('<span'+(tone ? ' class="'+tone+'"' : '')+'><span>'+esc(t(name))+'</span> '+(known ? esc(money(periodUsed))+' / ' : '')+esc(money(limit))+'</span>');
+      };
+      periodChip('日', k.daily_used_micro_usd, k.daily_quota_micro_usd);
+      periodChip('周', k.weekly_used_micro_usd, k.weekly_quota_micro_usd);
+      periodChip('月', k.monthly_used_micro_usd, k.monthly_quota_micro_usd);
       if (Number(k.max_concurrent_requests || 0) > 0) periods.push('<span><span>'+esc(t('并发'))+'</span> '+esc(String(k.max_concurrent_requests))+'</span>');
       const periodLimits = periods.length ? '<span class="quota-periods">' + periods.join('') + '</span>' : '';
       if (quota <= 0) {
@@ -3230,7 +3299,7 @@
         '</div>';
     };
 
-    $('keysTable').innerHTML = '<div class="table-scroll"><table class="keys-table"><thead><tr><th class="key-select-column"><label class="key-select" title="'+esc(t('全选'))+'"><input type="checkbox" data-select-all-keys aria-label="'+esc(t('全选'))+'"/><span class="key-select-ui" aria-hidden="true"></span></label></th><th>标签</th><th>模型</th><th>限额</th><th>已用 / 剩余</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+    $('keysTable').innerHTML = '<div class="table-scroll"><table class="keys-table"><thead><tr><th class="key-select-column"><label class="key-select" title="'+esc(t('全选'))+'"><input type="checkbox" data-select-all-keys aria-label="'+esc(t('全选'))+'"/><span class="key-select-ui" aria-hidden="true"></span></label></th><th>标签</th><th>模型</th><th>限额</th><th>总重置后已用 / 剩余</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
       state.keys.map(k => {
         const expired = parseExpiresAt(k.expires_at) && parseExpiresAt(k.expires_at).getTime() <= Date.now();
         const st = k.revoked_at
@@ -6682,6 +6751,7 @@
     }, 300);
   }
   $('keyNameFilter').addEventListener('input', queueKeyNameSearch);
+  $('keyWeekStartDay').addEventListener('change', () => changeWeekStartDay());
   $('pricingModelFilter').addEventListener('input', queuePricingModelSearch);
   document.querySelectorAll('[data-clear-search]').forEach(button => button.addEventListener('click', () => {
     const input = $(button.dataset.clearSearch);

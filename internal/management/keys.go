@@ -148,8 +148,17 @@ func listKeys(ctx context.Context, svc *service.Service, query map[string][]stri
 		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}
 	out := make([]map[string]any, 0, len(items))
+	now := time.Now().UTC()
 	for _, item := range items {
-		out = append(out, keyView(item))
+		view := keyView(item)
+		if err := addPeriodUsage(ctx, svc, view, item, now); err != nil {
+			return jsonErr(http.StatusInternalServerError, err.Error()), nil
+		}
+		out = append(out, view)
+	}
+	weekStartDay, err := svc.Store().WeekStartDay(ctx)
+	if err != nil {
+		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}
 	cycle, err := svc.Store().PlanCycleStatus(ctx)
 	if err != nil {
@@ -161,6 +170,7 @@ func listKeys(ctx context.Context, svc *service.Service, query map[string][]stri
 		"page_size":               pageSize,
 		"total":                   total,
 		"total_pages":             totalPages,
+		"week_start_day":          weekStartDay,
 		"follow_plan_cycle":       cycle.Enabled,
 		"plan_cycle_reset_detail": cycle.Detail,
 	}
@@ -168,6 +178,47 @@ func listKeys(ctx context.Context, svc *service.Service, query map[string][]stri
 		body["plan_cycle_reset_at"] = cycle.ResetAt.UTC().Format(time.RFC3339)
 	}
 	return jsonOK(body), nil
+}
+
+// addPeriodUsage adds current spend for each period the key limits.
+func addPeriodUsage(ctx context.Context, svc *service.Service, view map[string]any, key store.PluginKey, now time.Time) error {
+	day, week, month := key.DailyQuotaMicroUSD > 0, key.WeeklyQuotaMicroUSD > 0, key.MonthlyQuotaMicroUSD > 0
+	if !day && !week && !month {
+		return nil
+	}
+	daily, weekly, monthly, err := svc.Store().GetKeyPeriodSpend(ctx, key.ID, now, day, week, month)
+	if err != nil {
+		return err
+	}
+	if day {
+		view["daily_used_micro_usd"] = daily
+	}
+	if week {
+		view["weekly_used_micro_usd"] = weekly
+	}
+	if month {
+		view["monthly_used_micro_usd"] = monthly
+	}
+	return nil
+}
+
+func setWeekStartDay(ctx context.Context, svc *service.Service, body []byte) (pluginapi.ManagementResponse, error) {
+	var req struct {
+		WeekStartDay *int `json:"week_start_day"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return jsonErr(http.StatusBadRequest, "invalid json"), nil
+	}
+	if req.WeekStartDay == nil {
+		return jsonErr(http.StatusBadRequest, "week_start_day is required"), nil
+	}
+	if err := svc.Store().SetWeekStartDay(ctx, time.Weekday(*req.WeekStartDay)); err != nil {
+		if errors.Is(err, store.ErrInvalidArgument) {
+			return jsonErr(http.StatusBadRequest, err.Error()), nil
+		}
+		return jsonErr(http.StatusInternalServerError, err.Error()), nil
+	}
+	return jsonOK(map[string]any{"week_start_day": *req.WeekStartDay}), nil
 }
 
 func updateKey(ctx context.Context, svc *service.Service, body []byte) (pluginapi.ManagementResponse, error) {

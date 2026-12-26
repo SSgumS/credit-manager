@@ -397,7 +397,7 @@ func TestPeriodStartsUseUTCCalendarBoundaries(t *testing.T) {
 		{
 			name: "week starts Monday",
 			now:  time.Date(2026, time.August, 16, 23, 59, 59, 0, time.UTC),
-			got:  utcWeekStart,
+			got:  func(now int64) int64 { return utcWeekStart(now, time.Monday) },
 			want: time.Date(2026, time.August, 10, 0, 0, 0, 0, time.UTC),
 		},
 		{

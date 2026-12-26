@@ -208,6 +208,7 @@ func lookupOverviewView(overview store.KeyUsageOverview) map[string]any {
 		"daily_micro_usd":     overview.DailyMicroUSD,
 		"weekly_micro_usd":    overview.WeeklyMicroUSD,
 		"monthly_micro_usd":   overview.MonthlyMicroUSD,
+		"week_start_day":      overview.WeekStartDay,
 	}
 }
 

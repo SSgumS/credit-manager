@@ -26,7 +26,7 @@ type PluginKey struct {
 	Enabled               bool
 	QuotaMicroUSD         *money.MicroUSD // 0 or nil = unlimited
 	DailyQuotaMicroUSD    money.MicroUSD  // 0 = unlimited, UTC calendar day
-	WeeklyQuotaMicroUSD   money.MicroUSD  // 0 = unlimited, UTC calendar week starting Monday
+	WeeklyQuotaMicroUSD   money.MicroUSD  // 0 = unlimited, UTC week starting on the week_start_day setting
 	MonthlyQuotaMicroUSD  money.MicroUSD  // 0 = unlimited, UTC calendar month
 	MaxConcurrentRequests int64           // 0 = unlimited
 	SettledSpendMicroUSD  money.MicroUSD
