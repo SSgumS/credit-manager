@@ -92,14 +92,14 @@ func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (Reservatio
 	var dailyQuota, weeklyQuota, monthlyQuota, maxConcurrent int64
 	var dailyReset, weeklyReset, monthlyReset sql.NullInt64
 	var keyPlanCycle int
-	var weekStartDay sql.NullString
+	var weekStartDay, timezone sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT enabled, revoked_at_unix_ms, expires_at_unix_ms, allowed_models_json, model_token_limits_json, unmatched_models_mode,
 		daily_quota_micro_usd, weekly_quota_micro_usd, monthly_quota_micro_usd, max_concurrent_requests,
 		daily_spend_reset_at_unix_ms, weekly_spend_reset_at_unix_ms, monthly_spend_reset_at_unix_ms, follow_plan_cycle,
-		`+weekStartDaySubquery+`
+		`+weekStartDaySubquery+`, `+timezoneSubquery+`
 		FROM plugin_keys WHERE id = ? AND caller_id = ?`,
 		request.PluginKeyID, request.CallerID).Scan(&keyEnabled, &revoked, &expires, &allowedJSON, &tokenLimitsJSON, &unmatchedMode,
-		&dailyQuota, &weeklyQuota, &monthlyQuota, &maxConcurrent, &dailyReset, &weeklyReset, &monthlyReset, &keyPlanCycle, &weekStartDay); err != nil {
+		&dailyQuota, &weeklyQuota, &monthlyQuota, &maxConcurrent, &dailyReset, &weeklyReset, &monthlyReset, &keyPlanCycle, &weekStartDay, &timezone); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Reservation{}, ErrPluginKeyNotFound
 		}
@@ -142,14 +142,15 @@ func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (Reservatio
 		}
 	}
 	sticky := keyPlanCycle == 1
+	_, zone := parseTimezone(timezone)
 	for _, limit := range []struct {
 		quota money.MicroUSD
 		start int64
 		err   error
 	}{
-		{money.MicroUSD(dailyQuota), periodStartMode(utcDayStart(now), nullUnixMilli(dailyReset), sticky), ErrDailyQuotaExceeded},
-		{money.MicroUSD(weeklyQuota), weekSpendStart(now, weekStartDay, nullUnixMilli(weeklyReset), sticky), ErrWeeklyQuotaExceeded},
-		{money.MicroUSD(monthlyQuota), periodStart(utcMonthStart(now), nullUnixMilli(monthlyReset)), ErrMonthlyQuotaExceeded},
+		{money.MicroUSD(dailyQuota), periodStartMode(dayStartIn(now, zone), nullUnixMilli(dailyReset), sticky), ErrDailyQuotaExceeded},
+		{money.MicroUSD(weeklyQuota), weekSpendStart(now, weekStartDay, nullUnixMilli(weeklyReset), sticky, zone), ErrWeeklyQuotaExceeded},
+		{money.MicroUSD(monthlyQuota), periodStart(monthStartIn(now, zone), nullUnixMilli(monthlyReset)), ErrMonthlyQuotaExceeded},
 	} {
 		if limit.quota == 0 {
 			continue
@@ -210,6 +211,7 @@ type KeyUsageOverview struct {
 	WeeklyMicroUSD     money.MicroUSD
 	MonthlyMicroUSD    money.MicroUSD
 	WeekStartDay       time.Weekday
+	Timezone           string // empty means UTC
 }
 
 func (s *Store) GetKeyUsageOverview(ctx context.Context, keyID string, now time.Time) (KeyUsageOverview, error) {
@@ -234,6 +236,9 @@ func (s *Store) GetKeyUsageOverview(ctx context.Context, keyID string, now time.
 		return KeyUsageOverview{}, err
 	}
 	if overview.WeekStartDay, err = s.WeekStartDay(ctx); err != nil {
+		return KeyUsageOverview{}, err
+	}
+	if overview.Timezone, _, err = s.Timezone(ctx); err != nil {
 		return KeyUsageOverview{}, err
 	}
 	return overview, nil
@@ -281,22 +286,6 @@ func keyPeriodSpend(ctx context.Context, db queryRower, keyID string, startUnixM
 		return 0, fmt.Errorf("sum period spend: %w", err)
 	}
 	return money.MicroUSD(settled + held), nil
-}
-
-func utcDayStart(nowUnixMilli int64) int64 {
-	now := time.UnixMilli(nowUnixMilli).UTC()
-	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).UnixMilli()
-}
-
-func utcWeekStart(nowUnixMilli int64, startDay time.Weekday) int64 {
-	now := time.UnixMilli(nowUnixMilli).UTC()
-	daysSinceStart := (int(now.Weekday()) - int(startDay) + 7) % 7
-	return time.Date(now.Year(), now.Month(), now.Day()-daysSinceStart, 0, 0, 0, 0, time.UTC).UnixMilli()
-}
-
-func utcMonthStart(nowUnixMilli int64) int64 {
-	now := time.UnixMilli(nowUnixMilli).UTC()
-	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 }
 
 func validatePluginKeyLimits(total, daily, weekly, monthly money.MicroUSD, maxConcurrent int64) error {

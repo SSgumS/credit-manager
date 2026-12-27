@@ -160,6 +160,10 @@ func listKeys(ctx context.Context, svc *service.Service, query map[string][]stri
 	if err != nil {
 		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}
+	timezone, _, err := svc.Store().Timezone(ctx)
+	if err != nil {
+		return jsonErr(http.StatusInternalServerError, err.Error()), nil
+	}
 	cycle, err := svc.Store().PlanCycleStatus(ctx)
 	if err != nil {
 		return jsonErr(http.StatusInternalServerError, err.Error()), nil
@@ -171,6 +175,7 @@ func listKeys(ctx context.Context, svc *service.Service, query map[string][]stri
 		"total":                   total,
 		"total_pages":             totalPages,
 		"week_start_day":          weekStartDay,
+		"timezone":                timezone,
 		"follow_plan_cycle":       cycle.Enabled,
 		"plan_cycle_reset_detail": cycle.Detail,
 	}
@@ -219,6 +224,25 @@ func setWeekStartDay(ctx context.Context, svc *service.Service, body []byte) (pl
 		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}
 	return jsonOK(map[string]any{"week_start_day": *req.WeekStartDay}), nil
+}
+
+func setTimezone(ctx context.Context, svc *service.Service, body []byte) (pluginapi.ManagementResponse, error) {
+	var req struct {
+		Timezone *string `json:"timezone"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return jsonErr(http.StatusBadRequest, "invalid json"), nil
+	}
+	if req.Timezone == nil {
+		return jsonErr(http.StatusBadRequest, "timezone is required"), nil
+	}
+	if err := svc.Store().SetTimezone(ctx, *req.Timezone); err != nil {
+		if errors.Is(err, store.ErrInvalidArgument) {
+			return jsonErr(http.StatusBadRequest, err.Error()), nil
+		}
+		return jsonErr(http.StatusInternalServerError, err.Error()), nil
+	}
+	return jsonOK(map[string]any{"timezone": *req.Timezone}), nil
 }
 
 func updateKey(ctx context.Context, svc *service.Service, body []byte) (pluginapi.ManagementResponse, error) {

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -725,8 +727,20 @@ func usageTrendLayout(grain string) string {
 	}
 }
 
+// quarterHourMS divides every current zone offset, so UTC quarter hours can be
+// regrouped into any local hour, day or month.
+const quarterHourMS = 15 * 60 * 1000
+
 func (s *Store) SummarizeUsageTrendFiltered(ctx context.Context, filter UsageFilter, grain string) ([]UsageDailySummary, error) {
-	query := `SELECT strftime('` + usageTrendLayout(grain) + `', u.created_at_unix_ms / 1000, 'unixepoch') AS bucket,
+	zoneName, zone, err := s.Timezone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bucket := `strftime('` + usageTrendLayout(grain) + `', u.created_at_unix_ms / 1000, 'unixepoch')`
+	if zoneName != "" {
+		bucket = fmt.Sprintf("u.created_at_unix_ms / %d", quarterHourMS)
+	}
+	query := `SELECT ` + bucket + ` AS bucket,
 		COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0), COALESCE(SUM(u.cached_tokens), 0),
 		COALESCE(SUM(u.cache_read_tokens), 0), COALESCE(SUM(u.cache_creation_tokens), 0),
 		COALESCE(SUM(u.cost_micro_usd), 0)
@@ -749,7 +763,49 @@ func (s *Store) SummarizeUsageTrendFiltered(ctx context.Context, filter UsageFil
 		}
 		out = append(out, item)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if zoneName != "" {
+		return localTrend(out, zone, grain)
+	}
+	return out, nil
+}
+
+// localTrend regroups quarter-hour rows, whose Date is the quarter's index, into
+// the local calendar buckets of the given grain.
+func localTrend(quarters []UsageDailySummary, zone *time.Location, grain string) ([]UsageDailySummary, error) {
+	layout := "2006-01-02"
+	switch usageTrendLayout(grain) {
+	case "%Y-%m-%dT%H:00":
+		layout = "2006-01-02T15:00"
+	case "%Y-%m":
+		layout = "2006-01"
+	}
+	var out []UsageDailySummary
+	index := map[string]int{}
+	for _, item := range quarters {
+		quarter, err := strconv.ParseInt(item.Date, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse trend bucket: %w", err)
+		}
+		item.Date = time.UnixMilli(quarter * quarterHourMS).In(zone).Format(layout)
+		i, ok := index[item.Date]
+		if !ok {
+			index[item.Date] = len(out)
+			out = append(out, item)
+			continue
+		}
+		total := &out[i]
+		total.InputTokens += item.InputTokens
+		total.OutputTokens += item.OutputTokens
+		total.CachedTokens += item.CachedTokens
+		total.CacheReadTokens += item.CacheReadTokens
+		total.CacheCreationTokens += item.CacheCreationTokens
+		total.CostMicroUSD += item.CostMicroUSD
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	return out, nil
 }
 
 // UsageTrendBucket is an hourly usage rollup. StartUnixMS is the start of the
@@ -769,20 +825,28 @@ type UsageTrendBucket struct {
 }
 
 // SummarizeUsageHourlyBuckets aggregates every matching ledger row (no Limit)
-// into hourly buckets aligned to offsetMinutes east of UTC.
+// into hourly buckets of the configured zone, or, when none is set, aligned to
+// offsetMinutes east of UTC.
 func (s *Store) SummarizeUsageHourlyBuckets(ctx context.Context, filter UsageFilter, offsetMinutes int) ([]UsageTrendBucket, error) {
 	if offsetMinutes < -14*60 || offsetMinutes > 14*60 {
 		offsetMinutes = 0
 	}
-	offsetMS := int64(offsetMinutes) * 60000
+	zoneName, zone, err := s.Timezone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	offsetMS, widthMS := int64(offsetMinutes)*60000, int64(3600000)
+	if zoneName != "" {
+		offsetMS, widthMS = 0, quarterHourMS
+	}
 	cacheRelated := usageCacheRelatedSQL("u.")
-	query := `SELECT ((u.created_at_unix_ms + ?) / 3600000) AS bucket, COUNT(1),
+	query := `SELECT ((u.created_at_unix_ms + ?) / ?) AS bucket, COUNT(1),
 		COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0), COALESCE(SUM(u.cached_tokens), 0),
 		COALESCE(SUM(u.cache_read_tokens), 0), COALESCE(SUM(u.cache_creation_tokens), 0),
 		COALESCE(SUM(` + cacheRelated + `), 0), COALESCE(SUM(` + usageReportedTotalSQL("u.") + `), 0),
 		COALESCE(SUM(u.cost_micro_usd), 0)
 	FROM usage_ledger u`
-	args := []any{offsetMS}
+	args := []any{offsetMS, widthMS}
 	where, whereArgs := usageWhere(filter, "u")
 	if where != "" {
 		query += ` WHERE ` + where
@@ -801,10 +865,40 @@ func (s *Store) SummarizeUsageHourlyBuckets(ctx context.Context, filter UsageFil
 		if err := rows.Scan(&bucket, &item.RequestCount, &item.InputTokens, &item.OutputTokens, &item.CachedTokens, &item.CacheReadTokens, &item.CacheCreationTokens, &item.CacheRelatedTokens, &item.TotalTokens, &item.CostMicroUSD); err != nil {
 			return nil, err
 		}
-		item.StartUnixMS = bucket*3600000 - offsetMS
+		item.StartUnixMS = bucket*widthMS - offsetMS
 		out = append(out, item)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if zoneName != "" {
+		return localHourBuckets(out, zone), nil
+	}
+	return out, nil
+}
+
+// localHourBuckets merges ordered quarter-hour buckets into local hours.
+func localHourBuckets(quarters []UsageTrendBucket, zone *time.Location) []UsageTrendBucket {
+	out := []UsageTrendBucket{}
+	for _, item := range quarters {
+		at := time.UnixMilli(item.StartUnixMS).In(zone)
+		item.StartUnixMS -= int64(at.Minute()) * 60000
+		if len(out) == 0 || out[len(out)-1].StartUnixMS != item.StartUnixMS {
+			out = append(out, item)
+			continue
+		}
+		total := &out[len(out)-1]
+		total.RequestCount += item.RequestCount
+		total.InputTokens += item.InputTokens
+		total.OutputTokens += item.OutputTokens
+		total.CachedTokens += item.CachedTokens
+		total.CacheReadTokens += item.CacheReadTokens
+		total.CacheCreationTokens += item.CacheCreationTokens
+		total.CacheRelatedTokens += item.CacheRelatedTokens
+		total.TotalTokens += item.TotalTokens
+		total.CostMicroUSD += item.CostMicroUSD
+	}
+	return out
 }
 
 // usageCacheRelatedSQL mirrors console.js usageCacheRelated for the given column

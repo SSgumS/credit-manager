@@ -2,7 +2,10 @@ package management
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +24,12 @@ func lookupKey(ctx context.Context, svc *service.Service, headers http.Header, q
 	filter, err := lookupUsageFilter(query, key.ID)
 	if err != nil {
 		return jsonErr(http.StatusBadRequest, err.Error()), nil
+	}
+	if err := applyLookupRange(ctx, svc, query, &filter); err != nil {
+		if errors.Is(err, store.ErrInvalidArgument) {
+			return jsonErr(http.StatusBadRequest, err.Error()), nil
+		}
+		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}
 	recentOnly := firstQuery(query, "recent_only") == "1"
 	if recentOnly {
@@ -191,6 +200,29 @@ func lookupUsageFilter(query map[string][]string, keyID string) (store.UsageFilt
 	return filter, nil
 }
 
+// applyLookupRange turns a named range into bounds. The server computes the
+// start so that the lookup page and the quota periods share one calendar.
+func applyLookupRange(ctx context.Context, svc *service.Service, query map[string][]string, filter *store.UsageFilter) error {
+	var days int
+	switch value := firstQuery(query, "range"); value {
+	case "":
+		return nil
+	case "today":
+		days = 1
+	case "7", "30", "90":
+		days, _ = strconv.Atoi(value)
+	default:
+		return fmt.Errorf("%w: range must be today, 7, 30 or 90", store.ErrInvalidArgument)
+	}
+	now := time.Now().UTC()
+	from, _, err := svc.Store().CalendarDayStart(ctx, now, days-1)
+	if err != nil {
+		return err
+	}
+	filter.From, filter.To = &from, &now
+	return nil
+}
+
 func keyQuota(key store.PluginKey) money.MicroUSD {
 	if key.QuotaMicroUSD == nil {
 		return 0
@@ -209,6 +241,7 @@ func lookupOverviewView(overview store.KeyUsageOverview) map[string]any {
 		"weekly_micro_usd":    overview.WeeklyMicroUSD,
 		"monthly_micro_usd":   overview.MonthlyMicroUSD,
 		"week_start_day":      overview.WeekStartDay,
+		"timezone":            overview.Timezone,
 	}
 }
 

@@ -194,9 +194,9 @@ curl -sS "http://127.0.0.1:8317/v1/chat/completions" \
 | 字段 | 说明 |
 |---|---|
 | `total_quota_micro_usd` | 总消费额度；`quota_micro_usd` 是兼容别名 |
-| `daily_quota_micro_usd` | UTC 自然日消费额度 |
-| `weekly_quota_micro_usd` | UTC 周消费额度；起始日默认周一，可在控制台 Key 页设置 |
-| `monthly_quota_micro_usd` | UTC 自然月消费额度 |
+| `daily_quota_micro_usd` | 自然日消费额度（默认 UTC，见下文时区设置） |
+| `weekly_quota_micro_usd` | 周消费额度；起始日默认周一，可在控制台 Key 页设置 |
+| `monthly_quota_micro_usd` | 自然月消费额度 |
 | `max_concurrent_requests` | 同时处于预占状态的最大请求数 |
 | `allowed_models` | 空数组代表全部模型；否则为 exact/glob 模式 |
 | `expires_at` | 可选 RFC3339 过期时间；管理台创建或编辑密钥时可设置，到期后立即拒绝新请求 |
@@ -204,7 +204,7 @@ curl -sS "http://127.0.0.1:8317/v1/chat/completions" \
 
 周期额度计算为已结算费用加在途预占。请求会先按保守 Token 上限或出图张数预占，随后按真实 usage 结算。实际结算可能超过预占，此时余额可为负；之后请求会 fail-closed，直到额度恢复。
 
-日、周、月额度按 UTC 统计（周从 `week_start_day` 当天 00:00 UTC 开始，0=周日至 6=周六，默认 1=周一；该设置对所有 Key 生效，同时作用于消费额度和模型 Token 限制，修改后本周用量立即重新计算），而管理控制台中的“今日”按浏览器本地日历日。可以重置总、日、周、月已用额度，不会删除账本记录或修改限额；周期在下一 UTC 边界前从重置时刻开始重新累计。
+日、周、月额度默认按 UTC 统计（周从 `week_start_day` 当天 00:00 开始，0=周日至 6=周六，默认 1=周一；该设置对所有 Key 生效，同时作用于消费额度和模型 Token 限制，修改后本周用量立即重新计算）。可在控制台 Key 页设置全局时区（IANA 名称，如 `Asia/Shanghai`）：设置后，日、周、月额度与预占、Key 用量、模型 Token 限制、查询页及其趋势、管理控制台的“今日”与趋势都按该时区，修改后立即重新计算。未设置时，额度与查询页按 UTC，管理控制台中的“今日”按浏览器本地日历日。跟随订阅周期的日/周起点与手动重置时刻不受时区影响。可以重置总、日、周、月已用额度，不会删除账本记录或修改限额；周期在下一个自然边界前从重置时刻开始重新累计。
 
 ### 模型 Token 上限
 
@@ -279,6 +279,7 @@ http://<CPA_HOST>:8317/v0/management/credit-manager
 | POST | `/keys/delete` | 标记删除，保留账本历史 |
 | POST | `/keys/reset-spend` | 重置总、日、周、月已用额度，不删除账本 |
 | POST | `/keys/week-start` | 设置每周起始日，请求体 `{"week_start_day": 6}`（0=周日至 6=周六） |
+| POST | `/keys/timezone` | 设置时区，请求体 `{"timezone": "Asia/Shanghai"}`；空字符串表示取消设置；未知名称与 `Local` 会被拒绝 |
 | POST / GET | `/pricing` | 创建、更新或列出价格规则 |
 | POST | `/pricing/enabled` | 启停价格规则及对应模型 |
 | POST | `/pricing/delete` | 删除价格规则 |

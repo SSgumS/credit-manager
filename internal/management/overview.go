@@ -10,9 +10,9 @@ import (
 )
 
 func getOverview(ctx context.Context, svc *service.Service, query map[string][]string) (pluginapi.ManagementResponse, error) {
-	filter, err := usageFilterFromQuery(query, 500)
+	filter, status, err := consoleUsageFilter(ctx, svc, query, 500)
 	if err != nil {
-		return jsonErr(http.StatusBadRequest, err.Error()), nil
+		return jsonErr(status, err.Error()), nil
 	}
 	keys, err := svc.Store().ListPluginKeys(ctx, 500)
 	if err != nil {
@@ -50,6 +50,10 @@ func getOverview(ctx context.Context, svc *service.Service, query map[string][]s
 	if err != nil {
 		return jsonErr(http.StatusInternalServerError, err.Error()), nil
 	}
+	timezone, _, err := svc.Store().Timezone(ctx)
+	if err != nil {
+		return jsonErr(http.StatusInternalServerError, err.Error()), nil
+	}
 	keyViews := make([]map[string]any, 0, len(keys))
 	for _, k := range keys {
 		keyViews = append(keyViews, keyView(k))
@@ -72,6 +76,7 @@ func getOverview(ctx context.Context, svc *service.Service, query map[string][]s
 		"filters":        usageFilterView(filter),
 		"recent_usage":   usageViews,
 		"usage_trend":    trend,
+		"timezone":       timezone,
 		"usage_summary":  summary,
 	}), nil
 }

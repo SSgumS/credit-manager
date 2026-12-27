@@ -171,7 +171,7 @@ func TestListModelTokenUsageBucketsPeriods(t *testing.T) {
 	defer st.Close()
 	key := newTestKey(t, ctx, st, PluginKeySpec{})
 	now := time.Now().UTC()
-	monthStart := time.UnixMilli(utcMonthStart(now.UnixMilli())).UTC()
+	monthStart := time.UnixMilli(monthStartIn(now.UnixMilli(), time.UTC)).UTC()
 	if _, err := st.db.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
 		t.Fatal(err)
 	}
@@ -391,19 +391,19 @@ func TestPeriodStartsUseUTCCalendarBoundaries(t *testing.T) {
 		{
 			name: "day",
 			now:  time.Date(2026, time.August, 17, 23, 59, 59, 0, time.FixedZone("UTC+8", 8*60*60)),
-			got:  utcDayStart,
+			got:  func(now int64) int64 { return dayStartIn(now, time.UTC) },
 			want: time.Date(2026, time.August, 17, 0, 0, 0, 0, time.UTC),
 		},
 		{
 			name: "week starts Monday",
 			now:  time.Date(2026, time.August, 16, 23, 59, 59, 0, time.UTC),
-			got:  func(now int64) int64 { return utcWeekStart(now, time.Monday) },
+			got:  func(now int64) int64 { return weekStartIn(now, time.Monday, time.UTC) },
 			want: time.Date(2026, time.August, 10, 0, 0, 0, 0, time.UTC),
 		},
 		{
 			name: "month",
 			now:  time.Date(2026, time.August, 31, 23, 59, 59, 0, time.UTC),
-			got:  utcMonthStart,
+			got:  func(now int64) int64 { return monthStartIn(now, time.UTC) },
 			want: time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC),
 		},
 	} {
