@@ -121,8 +121,11 @@ func planCycleCandidate(window AuthQuotaWindow) bool {
 }
 
 // planCycleAuxiliary rejects extra limits that are not the account plan,
-// such as Codex code review and additional rate limits.
+// such as Codex code review, additional rate limits and per-model limits.
 func planCycleAuxiliary(window AuthQuotaWindow) bool {
+	if strings.EqualFold(strings.TrimSpace(window.Scope), "model") {
+		return true
+	}
 	id := strings.ToLower(strings.TrimSpace(window.ID))
 	label := strings.ToLower(strings.TrimSpace(window.Label))
 	scopeID := strings.ToLower(strings.TrimSpace(window.ScopeID))

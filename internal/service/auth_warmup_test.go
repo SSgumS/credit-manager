@@ -26,7 +26,7 @@ func TestWarmupAuthQuotaIsClaimedAndSeparateFromCustomerBilling(t *testing.T) {
 	src := &fakeQuotaSource{
 		files:     []AuthQuotaFile{{ID: "auth-1", AuthIndex: "idx-1", Provider: "claude", Label: "ops"}},
 		auth:      quotaJSON("claude"),
-		responses: map[string]string{"oauth/usage": `{"five_hour":{"utilization":0.1,"resets_at":"2030-01-01T00:00:00Z"}}`},
+		responses: map[string]string{"oauth/usage": `{"five_hour":{"utilization":10,"resets_at":"2030-01-01T00:00:00Z"}}`},
 	}
 	s.SetAuthQuotaSource(src)
 	executor := &fakeAuthWarmupExecutor{result: AuthWarmupResult{Model: "claude-haiku", Usage: money.TokenUsage{Input: 2, Output: 1}}}
@@ -224,7 +224,7 @@ func TestScheduledWarmupRunsDifferentAuthsConcurrently(t *testing.T) {
 			{ID: "auth-b", AuthIndex: "idx-b", Provider: "claude"},
 		},
 		auth:      quotaJSON("claude"),
-		responses: map[string]string{"oauth/usage": `{"five_hour":{"utilization":0.1,"resets_at":"2030-01-01T00:00:00Z"}}`},
+		responses: map[string]string{"oauth/usage": `{"five_hour":{"utilization":10,"resets_at":"2030-01-01T00:00:00Z"}}`},
 	}
 	s.SetAuthQuotaSource(src)
 	started := make(chan string, 2)
@@ -271,7 +271,7 @@ func TestScheduledWarmupCapsSameAuthParallel(t *testing.T) {
 	src := &fakeQuotaSource{
 		files:     []AuthQuotaFile{{ID: "auth-a", AuthIndex: "idx-a", Provider: "claude"}},
 		auth:      quotaJSON("claude"),
-		responses: map[string]string{"oauth/usage": `{"five_hour":{"utilization":0.1,"resets_at":"2030-01-01T00:00:00Z"}}`},
+		responses: map[string]string{"oauth/usage": `{"five_hour":{"utilization":10,"resets_at":"2030-01-01T00:00:00Z"}}`},
 	}
 	s.SetAuthQuotaSource(src)
 	started := make(chan string, 2)

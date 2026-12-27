@@ -5653,6 +5653,7 @@
       if (authQuotaIsWeekly(window) || /secondary/i.test(id + ' ' + label)) return t('周限额');
     }
     if (kind === 'claude') {
+      if (id.startsWith('seven_day_model_')) return t('7 天') + ' ' + label;
       const names = {
         five_hour: t('5 小时限额'),
         seven_day: t('7 天限额'),

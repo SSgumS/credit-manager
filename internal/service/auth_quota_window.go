@@ -44,17 +44,6 @@ func percentWindow(id, label, scope, scopeID string, m map[string]any) (AuthQuot
 	}
 	return w, true
 }
-func utilWindow(id, label, scope, scopeID string, seconds *int64, m map[string]any) (AuthQuotaWindow, bool) {
-	w, ok := valueWindow(id, label, "requests", ptr(1), nil, number(m, "utilization"), timeField(m, "resets_at", "resetsAt"), seconds)
-	if ok {
-		w.Scope, w.ScopeID = scope, scopeID
-		if w.ResetsAt != nil && seconds != nil {
-			start := w.ResetsAt.Add(-time.Duration(*seconds) * time.Second)
-			w.CycleStartAt = &start
-		}
-	}
-	return w, ok
-}
 func ptr(v float64) *float64  { return &v }
 func int64ptr(v int64) *int64 { return &v }
 func valueWindow(id, label, unit string, l, u, util *float64, reset *time.Time, dur *int64) (AuthQuotaWindow, bool) {

@@ -103,7 +103,7 @@ func TestAuthQuotaProviderPayloadsAndAuthorization(t *testing.T) {
 		windows                   int
 	}{
 		{"codex", "chatgpt.com", `{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":3600,"reset_at":4102444800},"secondary_window":{"used_percent":10}},"code_review_rate_limit":{"primary_window":{"used_percent":5}},"additional_rate_limits":[{"limit_name":"Extra quota","metered_feature":"extra_feature","rate_limit":{"primary_window":{"used_percent":15}}}]}`, "plus", 4},
-		{"claude", "oauth/usage", `{"five_hour":{"utilization":0.1,"resets_at":"2030-01-01T00:00:00Z"},"seven_day":{"utilization":0.2},"seven_day_oauth_apps":{"utilization":0.3},"seven_day_opus":{"utilization":0.4},"seven_day_sonnet":{"utilization":0.5},"seven_day_cowork":{"utilization":0.6},"iguana_necktie":{"utilization":0.7},"extra_usage":{"monthly_limit":100,"used_credits":10}}`, "max_5x", 8},
+		{"claude", "oauth/usage", `{"five_hour":{"utilization":10,"resets_at":"2030-01-01T00:00:00Z"},"seven_day":{"utilization":20},"seven_day_oauth_apps":{"utilization":30},"seven_day_opus":{"utilization":40},"seven_day_sonnet":{"utilization":50},"seven_day_cowork":{"utilization":60},"iguana_necktie":{"utilization":70},"extra_usage":{"monthly_limit":100,"used_credits":10}}`, "max_5x", 8},
 		{"antigravity", "cloudcode", `{"currentTier":{"id":"standard-tier"},"groups":[{"buckets":[{"bucketId":"gemini-weekly","remainingFraction":0.5,"resetTime":"2030-01-01T00:00:00Z"},{"bucketId":"3p-weekly","remainingFraction":0.25}]}]}`, "standard", 2},
 		{"kimi", "api.kimi.com", `{"membership":"pro","usage":{"used":"20","limit":"100","remaining":"80","resetTime":"2030-01-01T00:00:00Z"},"limits":[{"name":"hourly","window":{"duration":"1","timeUnit":"TIME_UNIT_HOUR"},"detail":{"used":"5","limit":"10","remaining":"5","resetIn":"3600"}},{"name":"weekly","window":{"duration":1,"timeUnit":"TIME_UNIT_WEEK"},"detail":{"used":1,"limit":4,"ttl":7200}}]}`, "pro", 3},
 		{"xai", "cli-chat-proxy.grok.com", `{"config":{"planName":"SuperGrok","monthlyLimit":{"val":10000},"used":{"val":1200},"onDemandCap":500,"onDemandUsed":10,"billingPeriodEnd":"2030-01-01T00:00:00Z"}}`, "super_grok", 2},
@@ -1124,7 +1124,7 @@ func TestAuthQuotaContracts(t *testing.T) {
 	t.Run("claude scopes and durations", func(t *testing.T) {
 		data := map[string]any{}
 		for _, id := range []string{"five_hour", "seven_day", "seven_day_oauth_apps", "seven_day_opus", "seven_day_sonnet", "seven_day_cowork", "iguana_necktie"} {
-			data[id] = map[string]any{"utilization": 0.5, "resets_at": "2030-01-01T00:00:00Z"}
+			data[id] = map[string]any{"utilization": 50, "resets_at": "2030-01-01T00:00:00Z"}
 		}
 		windows, err := claude(context.Background(), &fakeQuotaSource{responses: map[string]string{"anthropic.com": mustJSON(t, data)}}, "", quotaCredentials{token: "token"})
 		if err != nil {
@@ -1150,7 +1150,7 @@ func TestAuthQuotaContracts(t *testing.T) {
 		}
 	})
 	t.Run("claude omelette weekly alias", func(t *testing.T) {
-		windows, err := claude(context.Background(), &fakeQuotaSource{responses: map[string]string{"anthropic.com": `{"seven_day_omelette":{"utilization":0.4,"resets_at":"2030-01-01T00:00:00Z"}}`}}, "", quotaCredentials{token: "token"})
+		windows, err := claude(context.Background(), &fakeQuotaSource{responses: map[string]string{"anthropic.com": `{"seven_day_omelette":{"utilization":40,"resets_at":"2030-01-01T00:00:00Z"}}`}}, "", quotaCredentials{token: "token"})
 		if err != nil || len(windows.Windows) != 1 || windows.Windows[0].ID != "seven_day_omelette" || windows.Windows[0].DurationSeconds == nil || *windows.Windows[0].DurationSeconds != 604800 {
 			t.Fatalf("windows=%#v err=%v", windows, err)
 		}
@@ -1232,4 +1232,83 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestClaudeLimitsArrayWindows(t *testing.T) {
+	body := `{
+	  "limits": [
+	    {"kind":"session","group":"g","percent":27,"percent_precise":27.3,"resets_at":"2030-01-01T00:00:00Z","is_active":false,"scope":null},
+	    {"kind":"weekly_all","percent":40,"percent_precise":39.7,"resets_at":"2030-01-02T00:00:00Z","is_active":true,"scope":null},
+	    {"kind":"weekly_scoped","percent":4,"percent_precise":3.5,"resets_at":null,"scope":{"model":{"id":"claude-fable","display_name":"Claude Fable"},"surface":null}},
+	    {"kind":"weekly_scoped","percent":6,"resets_at":null,"scope":{"model":{"id":"claude-fable","display_name":"寓言"},"surface":null}},
+	    {"kind":"weekly_scoped","percent":10,"scope":{"model":{"id":"x","display_name":"Opus"},"surface":"web"}},
+	    {"kind":"weekly_scoped","percent":5,"scope":{"model":{"id":null,"display_name":null},"surface":null}},
+	    {"kind":"unknown","percent":9}
+	  ],
+	  "five_hour": {"utilization": 90, "resets_at": "2030-01-01T00:00:00Z"},
+	  "seven_day": {"utilization": 88},
+	  "seven_day_cowork": {"utilization": 1}
+	}`
+	windows, err := claude(context.Background(), &fakeQuotaSource{responses: map[string]string{"anthropic.com": body}}, "", quotaCredentials{token: "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs := []string{"five_hour", "seven_day", "seven_day_model_fable", "seven_day_model_claude_fable", "seven_day_cowork"}
+	if len(windows.Windows) != len(wantIDs) {
+		t.Fatalf("windows = %#v, want ids %v", windows.Windows, wantIDs)
+	}
+	for i, id := range wantIDs {
+		if windows.Windows[i].ID != id {
+			t.Fatalf("window %d id = %q, want %q", i, windows.Windows[i].ID, id)
+		}
+	}
+	assertUsedRatio(t, windows.Windows[0], 0.273)
+	assertUsedRatio(t, windows.Windows[1], 0.397)
+	assertUsedRatio(t, windows.Windows[2], 0.035)
+	assertUsedRatio(t, windows.Windows[3], 0.06)
+	assertUsedRatio(t, windows.Windows[4], 0.01)
+	fable := windows.Windows[2]
+	if fable.Scope != "model" || fable.ScopeID != "fable" || fable.Label != "Fable" || fable.ResetsAt != nil {
+		t.Fatalf("fable window = %#v", fable)
+	}
+	named := windows.Windows[3]
+	if named.Scope != "model" || named.ScopeID != "claude_fable" || named.Label != "寓言" {
+		t.Fatalf("non-ASCII display name must keep its label and take the slug from the id: %#v", named)
+	}
+}
+
+func TestClaudeOpusLimitReusesFixedWindowID(t *testing.T) {
+	body := `{"limits":[{"kind":"weekly_scoped","percent":10,"percent_precise":null,"resets_at":"2030-01-02T00:00:00Z","scope":{"model":{"id":"opus","display_name":"Opus"},"surface":null}}]}`
+	windows, err := claude(context.Background(), &fakeQuotaSource{responses: map[string]string{"anthropic.com": body}}, "", quotaCredentials{token: "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(windows.Windows) != 1 || windows.Windows[0].ID != "seven_day_opus" || windows.Windows[0].Scope != "model" || windows.Windows[0].ScopeID != "opus" {
+		t.Fatalf("windows = %#v", windows.Windows)
+	}
+	assertUsedRatio(t, windows.Windows[0], 0.1)
+}
+
+func TestClaudeUtilizationIsPercentClampedToRange(t *testing.T) {
+	body := `{"five_hour":{"utilization":150},"seven_day_cowork":{"utilization":1},"extra_usage":{"monthly_limit":100,"utilization":1}}`
+	windows, err := claude(context.Background(), &fakeQuotaSource{responses: map[string]string{"anthropic.com": body}}, "", quotaCredentials{token: "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(windows.Windows) != 3 {
+		t.Fatalf("windows = %#v", windows.Windows)
+	}
+	assertUsedRatio(t, windows.Windows[0], 1)
+	assertUsedRatio(t, windows.Windows[1], 0.01)
+	assertUsedRatio(t, windows.Windows[2], 0.01)
+}
+
+func assertUsedRatio(t *testing.T, window AuthQuotaWindow, want float64) {
+	t.Helper()
+	if window.UsedRatio == nil {
+		t.Fatalf("%s has no used ratio", window.ID)
+	}
+	if diff := *window.UsedRatio - want; diff < -1e-9 || diff > 1e-9 {
+		t.Fatalf("%s used ratio = %v, want %v", window.ID, *window.UsedRatio, want)
+	}
 }

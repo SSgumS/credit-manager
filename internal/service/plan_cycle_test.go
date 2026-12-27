@@ -73,3 +73,21 @@ func windowAt(id string, start time.Time, seconds int64) AuthQuotaWindow {
 	end := start.Add(time.Duration(seconds) * time.Second)
 	return AuthQuotaWindow{ID: id, CycleStartAt: &start, ResetsAt: &end, DurationSeconds: &seconds}
 }
+
+func TestPlanCycleIgnoresModelScopedWindows(t *testing.T) {
+	start := time.Date(2026, 11, 7, 10, 0, 0, 0, time.UTC)
+	week := int64((7 * 24 * time.Hour).Seconds())
+	weekly := windowAt("secondary", start, week)
+	fable := windowAt("seven_day_model_fable", start.Add(-72*time.Hour), week)
+	fable.Scope = "model"
+	rolledFable := windowAt("seven_day_model_fable", start.Add(7*24*time.Hour), week)
+	rolledFable.Scope = "model"
+	prev := &quotaSnapshot{Windows: []AuthQuotaWindow{weekly, fable}}
+	if got := planCycleResetScopes(prev, quotaSnapshot{Windows: []AuthQuotaWindow{weekly, rolledFable}}); got.Any() {
+		t.Fatalf("model-scoped weekly roll reset spend: %+v", got)
+	}
+	_, currentWeekly := planCycleCurrentAnchors(quotaSnapshot{Windows: []AuthQuotaWindow{weekly, fable}})
+	if !currentWeekly.Equal(start) {
+		t.Fatalf("model-scoped window anchored the weekly cycle at %s, want %s", currentWeekly, start)
+	}
+}
