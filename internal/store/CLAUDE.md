@@ -24,6 +24,7 @@ SQLite persistence layer: keys, ledger, pricing, quotas, and the effective-prici
 | `handover.go` | Key handover records | Changing handover |
 | `spend_reset.go` | Spend counter resets | Changing spend resets |
 | `model_token_limits.go` | Per-model token limits | Changing token limits |
+| `calendar.go` | Timezone setting and calendar day, week and month boundaries | Changing quota periods or the timezone setting |
 | `migrations.go` | Schema migrations | Changing schema |
 | `scan.go` | Row scanning helpers | Changing queries |
 | `*_test.go` | Store tests named for their subject | Verifying store behavior |

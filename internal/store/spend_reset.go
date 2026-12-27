@@ -32,6 +32,7 @@ type spendResetTimes struct {
 	Monthly int64
 	// WeekStartDay is the raw global setting, read together with the reset times.
 	WeekStartDay sql.NullString
+	Timezone     sql.NullString
 }
 
 func periodStart(calendarStart, resetAt int64) int64 {
@@ -39,7 +40,7 @@ func periodStart(calendarStart, resetAt int64) int64 {
 }
 
 // periodStartMode returns the spend-window start. Sticky mode keeps a reset
-// anchor past the next UTC boundary so a subscription cycle is not cut into
+// anchor past the next calendar boundary so a subscription cycle is not cut into
 // calendar days. Calendar mode still prefers the later of the two.
 func periodStartMode(calendarStart, resetAt int64, sticky bool) int64 {
 	if sticky && resetAt > 0 {
@@ -73,11 +74,11 @@ func parseWeekStartDay(raw sql.NullString) time.Weekday {
 
 // weekSpendStart is the only source of the weekly window for both enforcement
 // and display.
-func weekSpendStart(nowUnixMilli int64, rawStartDay sql.NullString, resetAt int64, sticky bool) int64 {
-	return periodStartMode(utcWeekStart(nowUnixMilli, parseWeekStartDay(rawStartDay)), resetAt, sticky)
+func weekSpendStart(nowUnixMilli int64, rawStartDay sql.NullString, resetAt int64, sticky bool, zone *time.Location) int64 {
+	return periodStartMode(weekStartIn(nowUnixMilli, parseWeekStartDay(rawStartDay), zone), resetAt, sticky)
 }
 
-// WeekStartDay returns the UTC weekday on which weekly limits start over.
+// WeekStartDay returns the weekday on which weekly limits start over.
 func (s *Store) WeekStartDay(ctx context.Context) (time.Weekday, error) {
 	value, ok, err := pluginSetting(ctx, s.db, settingWeekStartDay)
 	if err != nil {
@@ -256,10 +257,10 @@ func nullUnixMilli(value sql.NullInt64) int64 {
 
 func loadSpendResetTimes(ctx context.Context, db queryRower, keyID string) (spendResetTimes, error) {
 	var total, daily, weekly, monthly sql.NullInt64
-	var weekStartDay sql.NullString
+	var weekStartDay, timezone sql.NullString
 	err := db.QueryRowContext(ctx, `SELECT total_spend_reset_at_unix_ms, daily_spend_reset_at_unix_ms,
-		weekly_spend_reset_at_unix_ms, monthly_spend_reset_at_unix_ms, `+weekStartDaySubquery+`
-		FROM plugin_keys WHERE id = ?`, keyID).Scan(&total, &daily, &weekly, &monthly, &weekStartDay)
+		weekly_spend_reset_at_unix_ms, monthly_spend_reset_at_unix_ms, `+weekStartDaySubquery+`, `+timezoneSubquery+`
+		FROM plugin_keys WHERE id = ?`, keyID).Scan(&total, &daily, &weekly, &monthly, &weekStartDay, &timezone)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return spendResetTimes{}, nil
@@ -273,6 +274,7 @@ func loadSpendResetTimes(ctx context.Context, db queryRower, keyID string) (spen
 		Monthly: nullUnixMilli(monthly),
 
 		WeekStartDay: weekStartDay,
+		Timezone:     timezone,
 	}, nil
 }
 
@@ -282,7 +284,8 @@ func keyPeriodStarts(ctx context.Context, db queryRower, keyID string, nowUnixMi
 }
 
 // keyTokenPeriodStarts returns the token usage windows. Total begins at the
-// most recent total reset, while day/week/month also honor their UTC boundary.
+// most recent total reset, while day/week/month also honor their
+// calendar boundary in the configured zone.
 func keyTokenPeriodStarts(ctx context.Context, db queryRower, keyID string, nowUnixMilli int64) (total, day, week, month int64, err error) {
 	resets, err := loadSpendResetTimes(ctx, db, keyID)
 	if err != nil {
@@ -292,10 +295,11 @@ func keyTokenPeriodStarts(ctx context.Context, db queryRower, keyID string, nowU
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
+	_, zone := parseTimezone(resets.Timezone)
 	return resets.Total,
-		periodStartMode(utcDayStart(nowUnixMilli), resets.Daily, sticky),
-		weekSpendStart(nowUnixMilli, resets.WeekStartDay, resets.Weekly, sticky),
-		periodStartMode(utcMonthStart(nowUnixMilli), resets.Monthly, false), nil
+		periodStartMode(dayStartIn(nowUnixMilli, zone), resets.Daily, sticky),
+		weekSpendStart(nowUnixMilli, resets.WeekStartDay, resets.Weekly, sticky, zone),
+		periodStartMode(monthStartIn(nowUnixMilli, zone), resets.Monthly, false), nil
 }
 
 func uniquePluginKeyIDs(ids []string) []string {
@@ -317,7 +321,7 @@ func uniquePluginKeyIDs(ids []string) []string {
 
 // ResetPluginKeySpend starts a new used-quota cycle for selected keys.
 // Usage ledger rows are kept. Total reset zeroes settled_spend; day/week/month
-// reset only moves the period start to now until the next UTC calendar boundary.
+// reset only moves the period start to now until the next calendar boundary.
 func (s *Store) ResetPluginKeySpend(ctx context.Context, ids []string, all bool, scopes SpendResetScopes) (int, error) {
 	return s.resetPluginKeySpend(ctx, ids, all, scopes, 0, 0)
 }

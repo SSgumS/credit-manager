@@ -147,6 +147,8 @@
     '每周起始：周四 00:00 UTC': { 'zh-TW':'每週起始：週四 00:00 UTC', en:'Week starts Thursday 00:00 UTC', ru:'Неделя: четверг, 00:00 UTC' },
     '每周起始：周五 00:00 UTC': { 'zh-TW':'每週起始：週五 00:00 UTC', en:'Week starts Friday 00:00 UTC', ru:'Неделя: пятница, 00:00 UTC' },
     '每周起始：周六 00:00 UTC': { 'zh-TW':'每週起始：週六 00:00 UTC', en:'Week starts Saturday 00:00 UTC', ru:'Неделя: суббота, 00:00 UTC' },
+    '时区：默认（UTC）': { 'zh-TW':'時區：預設（UTC）', en:'Timezone: default (UTC)', ru:'Часовой пояс: по умолчанию (UTC)' },
+    '更改时区？日、周、月用量会立即按新时区重新计算：可能减少而放出额外额度，也可能增加而使密钥被限制。': { 'zh-TW':'變更時區？日、週、月用量會立即按新時區重新計算：可能減少而放出額外額度，也可能增加而使金鑰被限制。', en:'Change the timezone? Day, week and month usage is recounted in the new zone at once: it may drop and free extra quota, or rise and block keys.', ru:'Изменить часовой пояс? Расход за день, неделю и месяц сразу пересчитается: он может уменьшиться и освободить лимит или вырасти и заблокировать ключи.' },
     '每周起始日（00:00 UTC）': { 'zh-TW':'每週起始日（00:00 UTC）', en:'Week starts on (00:00 UTC)', ru:'Начало недели (00:00 UTC)' },
     '更改每周起始日？本周用量会立即重新计算：可能减少而放出额外额度，也可能增加而使密钥被限制。': { 'zh-TW':'變更每週起始日？本週用量會立即重新計算：可能減少而放出額外額度，也可能增加而使密鑰被限制。', en:'Change the week start day? Current-week usage is recounted at once: it can fall and give extra allowance, or rise and block a key.', ru:'Изменить начало недели? Расход за текущую неделю пересчитывается сразу: он может уменьшиться и дать дополнительный лимит или вырасти и заблокировать ключ.' },
     '状态': { 'zh-TW':'狀態', en:'Status', ru:'Статус' },
@@ -555,6 +557,7 @@
     keyLoadSeq: 0,
     keysPage: null,
     weekStartDay: 1,
+    timezone: '',
     modelShareMetric: 'requests',
     modelRankMetric: 'value',
     tokenTrendGrain: 'day',
@@ -616,11 +619,17 @@
     return mapped || trimmed;
   }
 
+  // Copy that names the zone quota periods follow; every translation says UTC.
+  const ZONE_COPY = new Set([
+    ...['日', '一', '二', '三', '四', '五', '六'].map(day => '每周起始：周' + day + ' 00:00 UTC'),
+    '每周起始日（00:00 UTC）', '按 UTC 零点清', '日、周、月将在下一个 UTC 边界恢复自然周期。',
+  ]);
+
   function t(source) {
     const key = canonicalSource(source);
     const locale = state.locale || 'zh-CN';
-    if (locale === 'zh-CN') return key;
-    return (COPY[key] && COPY[key][locale]) || key;
+    const text = locale === 'zh-CN' ? key : (COPY[key] && COPY[key][locale]) || key;
+    return state.timezone && ZONE_COPY.has(key) ? text.replace('UTC', state.timezone) : text;
   }
 
   function uiIcon(name) {
@@ -963,6 +972,63 @@
     if (!state.keysPage) return;
     const items = (state.keysPage.items || []).map(({ weekly_used_micro_usd, ...key }) => key);
     renderKeys(items, { ...state.keysPage, items, week_start_day: day }, true);
+  }
+
+  // applyTimezone records the configured zone and relabels the copy that names it.
+  function applyTimezone(zone) {
+    zone = String(zone || '');
+    if (zone === state.timezone) return;
+    state.timezone = zone;
+    [$('keyWeekStartDay'), $('resetSpendUtcNote')].forEach(translateTree);
+  }
+
+  function showTimezone(zone) {
+    applyTimezone(zone);
+    const select = $('keyTimezone');
+    if (!select) return;
+    if (select.options.length === 1) {
+      let zones = [];
+      try { zones = Intl.supportedValuesOf('timeZone') || []; } catch (_) {}
+      new Set(['UTC', ...zones]).forEach(name => select.add(new Option(name, name)));
+    }
+    if (![...select.options].some(option => option.value === state.timezone)) select.add(new Option(state.timezone, state.timezone));
+    select.value = state.timezone;
+    select.disabled = false;
+    refreshCustomControl(select);
+  }
+
+  async function changeTimezone() {
+    const zone = $('keyTimezone').value;
+    const previous = state.timezone;
+    if (zone === previous) return;
+    if (!confirm(t('更改时区？日、周、月用量会立即按新时区重新计算：可能减少而放出额外额度，也可能增加而使密钥被限制。'))) {
+      showTimezone(previous);
+      return;
+    }
+    try {
+      await api('POST', 'credit-manager/keys/timezone', { timezone: zone });
+    } catch (e) {
+      showTimezone(previous);
+      flash(e.message, false);
+      return;
+    }
+    // The server already enforces the new zone, even if the reload below fails.
+    showTimezone(zone);
+    if (state.overview) state.overview.timezone = zone;
+    forgetPeriodUsage(zone);
+    try {
+      // Bumps the tab load sequence, so an overview response built before the change cannot restore the old zone.
+      await refreshActiveTab();
+      flash(t('已保存'), true);
+    } catch (e) {
+      flash(e.message, false);
+    }
+  }
+
+  function forgetPeriodUsage(zone) {
+    if (!state.keysPage) return;
+    const items = (state.keysPage.items || []).map(({ daily_used_micro_usd, weekly_used_micro_usd, monthly_used_micro_usd, ...key }) => key);
+    renderKeys(items, { ...state.keysPage, items, timezone: zone }, true);
   }
 
   function refreshDisplayUnits() {
@@ -2033,6 +2099,7 @@
     const data = await api('GET', 'credit-manager/overview' + overviewQuery());
     if (seq !== state.tabLoadSeq) return null;
     state.overview = data;
+    if (data.timezone != null) applyTimezone(data.timezone);
     renderKeys(data.keys || []);
     renderOverview(data);
     renderPricing(data.pricing || []);
@@ -2142,6 +2209,7 @@
       auth_account: auth.auth_account,
       model: value('overviewModelFilter'),
       source: value('overviewSourceFilter'),
+      range: $('overviewRangeFilter').value === 'today' ? 'today' : '',
       from: range.from,
       to: range.to,
       limit: '5000',
@@ -2586,6 +2654,7 @@
     if ($('btnResetAllKeySpend')) $('btnResetAllKeySpend').disabled = true;
     state.keysPage = null;
     if ($('keyWeekStartDay')) $('keyWeekStartDay').disabled = true;
+    if ($('keyTimezone')) $('keyTimezone').disabled = true;
   }
 
   function resetDataBoundFilters() {
@@ -2694,19 +2763,35 @@
     return '日';
   }
 
+  const trendDateFormats = new Map();
+
+  // Calendar fields in the configured zone, else in the browser's.
+  function trendDateParts(date) {
+    if (state.timezone) {
+      try {
+        let format = trendDateFormats.get(state.timezone);
+        if (!format) {
+          format = new Intl.DateTimeFormat('en-US', { timeZone: state.timezone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', hourCycle:'h23' });
+          trendDateFormats.set(state.timezone, format);
+        }
+        return Object.fromEntries(format.formatToParts(date).map(part => [part.type, part.value]));
+      } catch (_) {} // A browser may not know a zone the server does.
+    }
+    const pad = number => String(number).padStart(2, '0');
+    return { year: date.getFullYear(), month: pad(date.getMonth() + 1), day: pad(date.getDate()), hour: pad(date.getHours()) };
+  }
+
   function overviewTrendBucket(date, grain) {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    const hour = String(date.getHours()).padStart(2, '0');
+    const { year, month, day, hour } = trendDateParts(date);
     if (grain === 'hour') return { key: year + '-' + month + '-' + day + 'T' + hour, label: month + '-' + day + ' ' + hour + ':00' };
     if (grain === 'month') return { key: year + '-' + month, label: year + '-' + month };
     return { key: year + '-' + month + '-' + day, label: month + '-' + day };
   }
 
-  // Buckets follow the browser's local calendar; show which zone that is so a
-  // browser set to another zone (e.g. America/New_York) is not mistaken for a bug.
+  // Buckets follow the configured zone, else the browser's local calendar; show
+  // which one so a browser set to another zone is not mistaken for a bug.
   function trendZoneSuffix() {
+    if (state.timezone) return '（' + state.timezone + '）';
     let zone = '';
     try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
     const offset = -new Date().getTimezoneOffset();
@@ -3237,6 +3322,7 @@
       state.keyPageSize = Number(pageData.page_size || state.keyPageSize);
     }
     const total = Number(pageData.total || 0);
+    if (pageData.timezone != null) showTimezone(pageData.timezone);
     if (pageData.week_start_day != null) {
       state.keysPage = pageData;
       showWeekStartDay(Number(pageData.week_start_day));
@@ -5258,6 +5344,7 @@
       model: value('usageModelFilter'),
       source: value('usageSourceFilter'),
       result: value('usageResultFilter'),
+      range: $('usageRangeFilter').value === 'today' ? 'today' : '',
       from: range.from,
       to: range.to,
       min_cost_micro_usd: toMicro('usageMinCost'),
@@ -6789,6 +6876,7 @@
   }
   $('keyNameFilter').addEventListener('input', queueKeyNameSearch);
   $('keyWeekStartDay').addEventListener('change', () => changeWeekStartDay());
+  $('keyTimezone').addEventListener('change', () => changeTimezone());
   $('pricingModelFilter').addEventListener('input', queuePricingModelSearch);
   document.querySelectorAll('[data-clear-search]').forEach(button => button.addEventListener('click', () => {
     const input = $(button.dataset.clearSearch);

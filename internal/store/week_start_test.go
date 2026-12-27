@@ -34,7 +34,7 @@ func TestUTCWeekStartForEveryDay(t *testing.T) {
 				{boundary, boundary},
 				{boundary.Add(-time.Millisecond), boundary.AddDate(0, 0, -7)},
 			} {
-				if got := utcWeekStart(check.at.UnixMilli(), day); got != check.want.UnixMilli() {
+				if got := weekStartIn(check.at.UnixMilli(), day, time.UTC); got != check.want.UnixMilli() {
 					t.Fatalf("start %s at %s = %s, want %s", day, check.at, time.UnixMilli(got).UTC(), check.want)
 				}
 			}

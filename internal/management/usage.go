@@ -19,9 +19,9 @@ func listUsage(ctx context.Context, svc *service.Service, query map[string][]str
 	if pageSize > 200 {
 		pageSize = 200
 	}
-	filter, err := usageFilterFromQuery(query, pageSize)
+	filter, status, err := consoleUsageFilter(ctx, svc, query, pageSize)
 	if err != nil {
-		return jsonErr(http.StatusBadRequest, err.Error()), nil
+		return jsonErr(status, err.Error()), nil
 	}
 	filter.Limit = pageSize
 	page := queryInt(query, "page", 1)
@@ -57,9 +57,9 @@ func listUsage(ctx context.Context, svc *service.Service, query map[string][]str
 }
 
 func usageSummary(ctx context.Context, svc *service.Service, query map[string][]string) (pluginapi.ManagementResponse, error) {
-	filter, err := usageFilterFromQuery(query, 100)
+	filter, status, err := consoleUsageFilter(ctx, svc, query, 100)
 	if err != nil {
-		return jsonErr(http.StatusBadRequest, err.Error()), nil
+		return jsonErr(status, err.Error()), nil
 	}
 	byKey, err := svc.Store().SummarizeUsageByKeyFiltered(ctx, filter)
 	if err != nil {
@@ -74,6 +74,27 @@ func usageSummary(ctx context.Context, svc *service.Service, query map[string][]
 		"by_model": byModel,
 		"filters":  usageFilterView(filter),
 	}), nil
+}
+
+// consoleUsageFilter lets a configured zone decide where the console's "today"
+// starts. Without one the browser's own from stands, as it does for a bare from.
+// On error it also returns the response status.
+func consoleUsageFilter(ctx context.Context, svc *service.Service, query map[string][]string, fallbackLimit int) (store.UsageFilter, int, error) {
+	filter, err := usageFilterFromQuery(query, fallbackLimit)
+	if err != nil {
+		return store.UsageFilter{}, http.StatusBadRequest, err
+	}
+	if firstQuery(query, "range") != "today" {
+		return filter, http.StatusOK, nil
+	}
+	from, zone, err := svc.Store().CalendarDayStart(ctx, time.Now(), 0)
+	if err != nil {
+		return store.UsageFilter{}, http.StatusInternalServerError, err
+	}
+	if zone != "" {
+		filter.From = &from
+	}
+	return filter, http.StatusOK, nil
 }
 
 func usageFilterFromQuery(query map[string][]string, fallbackLimit int) (store.UsageFilter, error) {
