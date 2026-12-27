@@ -484,6 +484,7 @@ func TestConsoleAuthQuotaShowsCurrentShorterCycles(t *testing.T) {
 		"allCycles.filter(window => !primary.has(window)",
 		"const viewingCurrent = !selected || selectedCycles.some",
 		"fiveHour.concat(companions, displayedCycles)",
+		"if (id.startsWith('seven_day_model_')) return t('7 天') + ' ' + label;",
 	} {
 		if !strings.Contains(page, text) {
 			t.Fatalf("console does not render current shorter quota cycles: %q", text)
