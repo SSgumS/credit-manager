@@ -89,7 +89,7 @@ func (s *Store) Settle(ctx context.Context, settlement Settlement) (Reservation,
 		reasoning_tokens, cached_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, cost_micro_usd, estimated_cost_micro_usd, source,
 		tier, result, first_token_latency_ms, generation_duration_ms, tokens_per_second, thinking_intensity,
 		auth_id, auth_index, auth_name, auth_label, auth_provider, auth_type, auth_email, auth_path, created_at_unix_ms
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM pricing_rules WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		settlement.LedgerID, settlement.ReservationID, reservation.CallerID, reservation.PluginKeyID, nullableString(settlement.ExecutorType), settlement.Model, nullableString(settlement.UpstreamResponseModel),
 		settlement.PricingRuleID, settlement.Usage.Input, settlement.Usage.Output,
 		settlement.Usage.Reasoning, settlement.Usage.Cached, settlement.Usage.CacheRead,
