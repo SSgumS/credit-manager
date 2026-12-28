@@ -44,6 +44,7 @@ type Service struct {
 	authMu             authMutex
 	authCond           *sync.Cond
 	authPending        map[string]*pendingAuthCapture
+	tombstones         *usageTombstones
 	warmupHolds        map[string]store.AuthIdentity
 	cleanupMu          sync.Mutex
 	lastCleanup        time.Time
@@ -228,8 +229,11 @@ func Configure(ctx context.Context, rawYAML []byte) error {
 			return fmt.Errorf("changing database path while CPA is running is not supported; restart CPA first")
 		}
 		// Keep the locked SQLite writer. Opening a second handle deadlocks on *.db.lock.
-		next := &Service{cfg: cfg, peppers: peppers, store: old.store, authCond: old.authCond, authPending: old.authPending, warmupHolds: old.warmupHolds}
+		old.authMu.Lock()
+		old.ensureAuthPendingLocked()
+		next := &Service{cfg: cfg, peppers: peppers, store: old.store, authCond: old.authCond, authPending: old.authPending, tombstones: old.tombstones, warmupHolds: old.warmupHolds}
 		next.authMu.shared = old.authMu.shared
+		old.authMu.Unlock()
 		next.SetAuthQuotaSource(old.authQuotaSourceValue())
 		next.SetAuthWarmupExecutor(old.authWarmupExecutorValue())
 		next.SetModelDirectorySyncer(old.directorySyncer)

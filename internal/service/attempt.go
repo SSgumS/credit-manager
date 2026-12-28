@@ -20,7 +20,7 @@ const (
 // row. Used for post-reserve failures that previously only Release'd (upstream
 // error, concurrency reject after admit, client disconnect, image failure).
 // Ignores settlement.missing_usage so failures always appear in usage stats.
-func (s *Service) SettleZeroCostAttempt(ctx context.Context, reservation store.Reservation, model string, metrics store.UsageMetrics, source, summary string) (err error) {
+func (s *Service) SettleZeroCostAttempt(ctx context.Context, reservation store.Reservation, plan ReservePlan, metrics store.UsageMetrics, source, summary string) (err error) {
 	ctx, cancel := accountingContext(ctx)
 	defer cancel()
 	defer func() {
@@ -29,7 +29,7 @@ func (s *Service) SettleZeroCostAttempt(ctx context.Context, reservation store.R
 		}
 	}()
 	_ = s.FinishExecution(ctx, reservation.ID)
-	model = strings.TrimSpace(model)
+	model := strings.TrimSpace(plan.Model)
 	if model == "" {
 		model = strings.TrimSpace(reservation.Model)
 	}
@@ -58,7 +58,8 @@ func (s *Service) SettleZeroCostAttempt(ctx context.Context, reservation store.R
 		Metrics:               metrics,
 		SettlementSummary:     summary,
 	}
-	return s.settleWithAuth(ctx, settlement)
+	s.closeAttempts(reservation.ID, true, false)
+	return s.settleWithAuth(ctx, settlement, plan)
 }
 
 // RecordRejectedAttempt records a pre-reserve rejection into usage_ledger with

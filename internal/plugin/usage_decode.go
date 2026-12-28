@@ -18,6 +18,9 @@ func decodeHostUsageRecord(raw []byte) (pluginapi.UsageRecord, bool) {
 	}
 	detail := firstJSONObject(root, "Detail", "detail")
 	record := pluginapi.UsageRecord{
+		RequestID:    firstJSONString(root, "RequestID", "request_id"),
+		TraceID:      firstJSONString(root, "TraceID", "trace_id"),
+		SelectionID:  firstJSONString(root, "SelectionID", "selection_id"),
 		Provider:     firstJSONString(root, "Provider", "provider"),
 		ExecutorType: firstJSONString(root, "ExecutorType", "executor_type"),
 		Model:        firstJSONString(root, "Model", "model"),
@@ -27,6 +30,7 @@ func decodeHostUsageRecord(raw []byte) (pluginapi.UsageRecord, bool) {
 		AuthIndex:    firstJSONString(root, "AuthIndex", "auth_index"),
 		AuthType:     firstJSONString(root, "AuthType", "auth_type"),
 		Source:       firstJSONString(root, "Source", "source"),
+		Failed:       firstJSONBool(root, "Failed", "failed"),
 		RequestedAt:  firstJSONTime(root, "RequestedAt", "requested_at"),
 		Detail: pluginapi.UsageDetail{
 			InputTokens:         firstJSONInt64(detail, "InputTokens", "input_tokens"),
@@ -118,6 +122,18 @@ func firstJSONString(root map[string]json.RawMessage, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func firstJSONBool(root map[string]json.RawMessage, keys ...string) bool {
+	for _, key := range keys {
+		if value, ok := root[key]; ok {
+			var result bool
+			if json.Unmarshal(value, &result) == nil {
+				return result
+			}
+		}
+	}
+	return false
 }
 
 func firstJSONInt64(root map[string]json.RawMessage, keys ...string) int64 {

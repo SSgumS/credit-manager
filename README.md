@@ -41,6 +41,8 @@
 
 ## 它解决什么问题
 
+面向客户端的拒绝使用带类型的 JSON 错误：401 `invalid_api_key`，403 `model_not_allowed`（deny 策略下无定价的模型同样返回此码）/ `model_disabled`，429 `insufficient_quota` / `quota_exceeded` / `token_limit_exceeded` / `concurrency_limit_exceeded`，413 `request_too_large`；无效请求（如缺少模型）返回 400 `invalid_request_error`；上游的 JSON 错误体与真实状态码原样透传；没有 JSON 错误体的 5xx 保留状态码，但消息改为通用文本；没有状态码的传输错误和内部故障统一为通用 500 `internal_server_error`（原因只写日志）。被 CPA 自身 Key 认证拒绝的请求保持 CPA 的 `{"error":"..."}` 401 响应体。
+
 宿主的上游认证、前端 `api-keys` 与 usage 回调在高并发下未必能稳定关联到同一个调用方。此插件将身份、预占和结算绑定到同一个 `tk-...` Key：
 
 - 为每个 Key 分别配置总、日、周、月消费额度、最大并发、模型访问范围和过期时间。
@@ -68,7 +70,8 @@ POST /v1beta/models/...?key=tk-...
 
 | 组件 | 要求 |
 |---|---|
-| CLIProxyAPI | 需要 `v8.0.0+`（控制台模型发现使用 `/v8/management`），且上游认证已可正常调用模型 |
+| CLIProxyAPI | 需要 `v8.0.0+`（控制台模型发现使用 `/v8/management`），且上游认证已可正常调用模型；流式拒绝的 HTTP 状态码需要 `v8.0.42+`，更早的宿主会以 500 返回同样的 JSON 响应体 |
+| 插件路由下的迟到用量 | 需要 CPA `v8.0.44+`；更早的宿主不传递选择 ID，迟到的用量回调会被忽略 |
 | Go | `1.26+` |
 | C 工具链 | `gcc` 或 `clang`；Windows 也支持 Zig 的 `zig cc` |
 | 数据目录 | 默认 `./data/credit-manager`，宿主进程必须可写 |
@@ -248,7 +251,9 @@ curl -sS "http://127.0.0.1:8317/v1/chat/completions" \
 
 `tiers` 可在默认价格上叠加：`context` 档位依据实际输入 Token 达到的 `threshold` 生效，`service` 档位依据响应的 `service_tier` 生效。预占只使用请求中可识别的 service 档位，不会用粗略 Token 估算套用上下文档位。
 
-文本请求若始终没有可用 usage，默认不按 `max_tokens` 扣费，先记为 0，后续收到宿主的官方 usage 回调后再补记。纯出图在缺 usage 时按预占图数结算。设置 `settlement.missing_usage: release` 可直接释放预占而不记账。
+文本请求若始终没有可用 usage，默认不按 `max_tokens` 扣费，先记为 0，后续收到宿主的官方 usage 回调后，再按请求准入时的价格补记。回调只会绑定到可证明属于它的预占：同一已验证的 `cmk:<kid>` 主体，加上本插件为该请求登记的调度 selection（或带 token 的回调的 trace ID，仅限没有已绑定 selection 的预占）。多个请求共用一个 trace 时（例如同一 websocket 的多轮对话），宿主开始该次尝试时必须恰好只有其中一个请求在运行。仅凭模型名、到达时间或唯一待处理请求都不会匹配，重放、已结束请求的迟到重复回调以及有歧义的回调都会被忽略（已消耗的标识会在有限时间内保留）。纯出图在缺 usage 时按预占图数结算。设置 `settlement.missing_usage: release` 可直接释放预占而不记账。
+
+一个请求经过多次尝试时，按实际提供服务的那次尝试计费。失败尝试的 Token 仅在整个请求失败时计入：失败的请求按宿主为其最后一次带有 Token 的失败尝试上报的 Token 计费，无论在结算之前还是之后上报。在 `settlement.missing_usage: release` 下，请求结束时若没有用量，其预占会直接释放，之后上报的用量会被忽略。
 
 ## 管理 API
 

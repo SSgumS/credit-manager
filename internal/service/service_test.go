@@ -188,13 +188,15 @@ func TestSettleFromUsageBackfillsLateHostCallbackWithoutBlocking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	svc.TrackAuthCapture(reservation.ID, plan.Model)
+	svc.TrackBoundAuthCapture(reservation.ID, key.Principal, "trace-wait", plan.Model)
+	svc.BindSelection(reservation.ID, "sel-wait")
 	backfilled := make(chan error, 1)
 	go func() {
 		time.Sleep(600 * time.Millisecond)
 		usage := money.TokenUsage{Input: 9, Output: 3}
 		auth := store.AuthIdentity{AuthID: "auth-x", Provider: "xai", Label: "ops"}
-		ledgerID, ok := svc.ObserveHostUsageWithExecutor(time.Now(), auth, usage, "XAIExecutor", "grok-4.6")
+		match, ok := svc.ObserveHostUsage(HostUsageObservation{Principal: key.Principal, SelectionID: "sel-wait", TraceID: "trace-wait", RequestID: "u-wait", Auth: auth, Usage: usage, ExecutorType: "XAIExecutor", Model: "grok-4.6"})
+		ledgerID := match.LedgerID
 		if !ok || ledgerID == "" {
 			backfilled <- errors.New("late host usage was not linked to the fallback ledger")
 			return
@@ -207,7 +209,7 @@ func TestSettleFromUsageBackfillsLateHostCallbackWithoutBlocking(t *testing.T) {
 			backfilled <- err
 			return
 		}
-		backfilled <- svc.ApplyHostUsageRecord(context.Background(), ledgerID, usage, "")
+		backfilled <- svc.ApplyHostUsageRecord(context.Background(), match, usage, "")
 	}()
 	started := time.Now()
 	if err := svc.SettleFromUsage(ctx, reservation, plan, usageparse.Result{}, "openai", store.UsageMetrics{}); err != nil {
@@ -785,7 +787,7 @@ func TestApplyHostUsageRecordIgnoresUnconfirmedRequestTier(t *testing.T) {
 		t.Fatalf("list usage: %v %#v", err, entries)
 	}
 	usage := money.TokenUsage{Input: 1_000, Output: 500}
-	if err := svc.ApplyHostUsageRecord(ctx, entries[0].ID, usage, ""); err != nil {
+	if err := svc.ApplyHostUsageRecord(ctx, HostUsageMatch{LedgerID: entries[0].ID}, usage, ""); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := svc.Store().GetUsage(ctx, entries[0].ID)

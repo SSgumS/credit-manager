@@ -135,12 +135,13 @@ func TestHandleUsageRecordsHostModelWhenResponseModelIsUnavailable(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.TrackAuthCapture(reservation.ID, plan.Model)
+	svc.TrackBoundAuthCapture(reservation.ID, key.Principal, "trace-host-model", plan.Model)
+	svc.BindSelection(reservation.ID, "sel-host-model")
 	if err := svc.SettleFromUsage(ctx, reservation, plan, usageparse.Result{}, "openai", store.UsageMetrics{}); err != nil {
 		t.Fatal(err)
 	}
 	svc.CaptureUpstreamResponseModel(reservation.ID, "gpt-5.6-sol")
-	if _, err := handleUsage([]byte(`{"model":"gpt-6-sol","alias":"gpt-5.6-sol","detail":{"input_tokens":2,"output_tokens":1}}`)); err != nil {
+	if _, err := handleUsage([]byte(fmt.Sprintf(`{"api_key":%q,"selection_id":"sel-host-model","trace_id":"trace-host-model","request_id":"usage-host-model","model":"gpt-6-sol","alias":"gpt-5.6-sol","detail":{"input_tokens":2,"output_tokens":1}}`, key.Principal))); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := svc.Store().ListUsage(ctx, store.UsageFilter{PluginKeyID: key.ID, Limit: 1})

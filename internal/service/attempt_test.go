@@ -47,7 +47,7 @@ func TestSettleZeroCostAttemptRecordsFailedUsage(t *testing.T) {
 		t.Fatalf("held = %d", heldBefore)
 	}
 
-	if err := svc.SettleZeroCostAttempt(ctx, reservation, plan.Model, AttemptMetrics("failed"), SourceAttemptFailed, "upstream_error:boom"); err != nil {
+	if err := svc.SettleZeroCostAttempt(ctx, reservation, plan, AttemptMetrics("failed"), SourceAttemptFailed, "upstream_error:boom"); err != nil {
 		t.Fatalf("SettleZeroCostAttempt: %v", err)
 	}
 

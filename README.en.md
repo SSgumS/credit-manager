@@ -41,6 +41,8 @@ For building from source and API examples, see [Build from Source and Detailed S
 
 ## What It Solves
 
+Client-visible refusals use typed JSON errors: 401 `invalid_api_key`, 403 `model_not_allowed` (also a model without pricing under the deny policy) / `model_disabled`, 429 `insufficient_quota` / `quota_exceeded` / `token_limit_exceeded` / `concurrency_limit_exceeded`, 413 `request_too_large`; invalid requests (for example a missing model) are 400 `invalid_request_error`; a provider's JSON error body and genuine status pass through; a 5xx without a JSON body keeps its status with a generic message, while transport errors without a status and internal failures become a generic 500 `internal_server_error` (the cause is only logged). Requests rejected by CPA's own key authentication keep CPA's `{"error":"..."}` 401 body.
+
 At high concurrency, a host's upstream credentials, frontend `api-keys`, and usage callbacks may not reliably identify the same caller. This plugin ties identity, reservation, and settlement to the same `tk-...` Key:
 
 - Configure independent total, daily, weekly, monthly, concurrency, model-access, and expiry policies for every Key.
@@ -68,7 +70,8 @@ The lookup order matches CLIProxyAPI's built-in `api-keys` provider: `Authorizat
 
 | Component | Requirement |
 |---|---|
-| CLIProxyAPI | `v8.0.0+` required (console model discovery uses `/v8/management`), with working upstream credentials |
+| CLIProxyAPI | `v8.0.0+` required (console model discovery uses `/v8/management`), with working upstream credentials; matching HTTP status on streamed refusals needs `v8.0.42+` (older hosts return 500 with the same JSON body) |
+| Late usage under plugin routing | CPA `v8.0.44+`; older hosts send no selection ID, so late usage callbacks are ignored |
 | Go | `1.26+` |
 | C toolchain | `gcc` or `clang`; Windows also supports Zig's `zig cc` |
 | Data directory | `./data/credit-manager` by default; writable by the host process |
@@ -248,7 +251,9 @@ Text prices are integer **micro-USD per 1M Tokens**. Image-only models use `bill
 
 `tiers` overlay the base price. A `context` tier activates when actual input tokens reach `threshold`; a `service` tier activates from response `service_tier`. Reservation uses only a request-visible service tier and never applies a context tier from a rough Token estimate.
 
-When a text request never yields usable usage, the default does not charge its `max_tokens` estimate: it records zero and can later be repriced from an official host usage callback. Image-only traffic without usage settles from the reserved image count. Set `settlement.missing_usage: release` to release the hold without a charge.
+When a text request never yields usable usage, the default does not charge its `max_tokens` estimate: it records zero and can later be repriced from an official host usage callback, at the price in force when the request was admitted. A callback is attached only to the reservation it provably belongs to: the same verified `cmk:<kid>` principal plus the scheduler selection (or, only for reservations that have no bound selection, the trace ID of a callback with tokens) that this plugin registered for that request. When several requests share a trace, such as the turns of one websocket, the host must have begun the attempt while exactly one of them was running. Model names, arrival times, or a single pending request never match, and replays, late duplicates of finished requests, and ambiguous callbacks are ignored (consumed identifiers are remembered for a bounded time). Image-only traffic without usage settles from the reserved image count. Set `settlement.missing_usage: release` to release the hold without a charge.
+
+A request that took several attempts is billed for the attempt that served it. Tokens of a failed attempt count only when the whole request failed: a failed request costs the Tokens the host reports for its last failed attempt that has any, before or after settlement. Under `settlement.missing_usage: release`, a request that has no usage when it ends is released, and later reports are ignored.
 
 ## Management API
 

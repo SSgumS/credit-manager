@@ -81,11 +81,11 @@ func extractErrorSummary(body []byte, statusCode int) string {
 
 // settleAttemptOrRelease writes a zero-cost usage_ledger row for a post-reserve
 // failure. Falls back to Release only if settle itself cannot complete.
-func settleAttemptOrRelease(ctx context.Context, svc *service.Service, reservation store.Reservation, model, result, source, summary string) {
+func settleAttemptOrRelease(ctx context.Context, svc *service.Service, reservation store.Reservation, plan service.ReservePlan, result, source, summary string) {
 	if svc == nil {
 		return
 	}
-	if err := svc.SettleZeroCostAttempt(ctx, reservation, model, service.AttemptMetrics(result), source, summary); err != nil {
+	if err := svc.SettleZeroCostAttempt(ctx, reservation, plan, service.AttemptMetrics(result), source, summary); err != nil {
 		_ = svc.Release(ctx, reservation.ID, summary)
 	}
 }

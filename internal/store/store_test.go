@@ -933,38 +933,38 @@ func TestUsageExecutorIsPersistedAndBackfilled(t *testing.T) {
 	}
 }
 
-func TestFindRecentFallbackIncludesAuth(t *testing.T) {
+func TestUpdateUsageAuthReplacesAnotherCredential(t *testing.T) {
 	ctx := context.Background()
 	st := newTestStore(t)
 	defer st.Close()
-	key := newTestKey(t, ctx, st, PluginKeySpec{QuotaMicroUSD: 10_000})
-	reservation, err := st.Reserve(ctx, reserveRequest(key, "fallback-auth", 1_000))
+	key := newTestKey(t, ctx, st, PluginKeySpec{})
+	reservation, err := st.Reserve(ctx, reserveRequest(key, "auth-replace", 1))
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
+	ledgerID := NewID()
 	if _, err := st.Settle(ctx, Settlement{
-		ReservationID: reservation.ID,
-		Model:         "grok-4.6",
-		Usage:         money.TokenUsage{Input: 10, Output: 2},
-		CostMicroUSD:  1,
-		Source:        "reserved_fallback",
+		LedgerID: ledgerID, ReservationID: reservation.ID, Model: "test-model", ExecutorType: "first",
+		Auth: AuthIdentity{AuthID: "auth-1", Label: "one"},
 	}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	entry, found, err := st.FindRecentFallback(ctx, []string{"grok-4.6"}, time.Minute)
-	if err != nil || !found || entry.Model != "grok-4.6" || !entry.Auth.Empty() {
-		t.Fatalf("find = (%#v, %v, %v)", entry, found, err)
+	for _, step := range []struct{ update, want AuthIdentity }{
+		{AuthIdentity{AuthID: "auth-1", Label: "other", Email: "one@example.com"}, AuthIdentity{AuthID: "auth-1", Label: "one", Email: "one@example.com"}},
+		{AuthIdentity{AuthID: "auth-2", Provider: "claude"}, AuthIdentity{AuthID: "auth-2", Provider: "claude"}},
+	} {
+		if err := st.UpdateUsageAuth(ctx, ledgerID, step.update); err != nil {
+			t.Fatalf("update usage auth: %v", err)
+		}
+		if entry, err := st.GetUsage(ctx, ledgerID); err != nil || entry.Auth != step.want {
+			t.Fatalf("auth = %+v, want %+v (err=%v)", entry.Auth, step.want, err)
+		}
 	}
-	if err := st.UpdateUsageAuth(ctx, entry.ID, AuthIdentity{AuthID: "auth-1", Provider: "xai", Label: "ops"}); err != nil {
-		t.Fatalf("update auth: %v", err)
+	if err := st.UpdateUsageExecutor(ctx, ledgerID, "second"); err != nil {
+		t.Fatalf("update usage executor: %v", err)
 	}
-	entry, found, err = st.FindRecentFallback(ctx, []string{"grok-4.6"}, time.Minute)
-	if err != nil || !found || entry.Auth.AuthID != "auth-1" {
-		t.Fatalf("find after auth = (%#v, %v, %v)", entry, found, err)
-	}
-	entry, found, err = st.FindRecentFallback(ctx, []string{"grok-4.6-build"}, time.Minute)
-	if err != nil || !found || entry.Model != "grok-4.6" {
-		t.Fatalf("find by build suffix = (%#v, %v, %v)", entry, found, err)
+	if entry, err := st.GetUsage(ctx, ledgerID); err != nil || entry.ExecutorType != "second" {
+		t.Fatalf("executor = %q, want second (err=%v)", entry.ExecutorType, err)
 	}
 }
 
