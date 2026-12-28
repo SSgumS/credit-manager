@@ -82,8 +82,6 @@ func (s *Service) BuildReservePlan(ctx context.Context, model string, body []byt
 			return ReservePlan{}, fmt.Errorf("%w %q", ErrModelUnpriced, model)
 		case config.UnknownPricingAllow:
 			plan.AllowUnpriced = true
-			plan.Amount = 0
-			return plan, nil
 		case config.UnknownPricingDefault:
 			if s.cfg.Pricing.Default == nil {
 				return ReservePlan{}, errors.New("default pricing missing")
