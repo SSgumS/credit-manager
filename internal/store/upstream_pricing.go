@@ -12,8 +12,8 @@ import (
 )
 
 // Pricing basis tells which rule priced a ledger row. Rows settled before this
-// was recorded, rejected requests, and failed attempts on names with their own
-// rule (even when late usage charges them) have none.
+// was recorded, rejected requests, and zero-cost attempts on names with their
+// own rule (even when late usage charges them) have none.
 const (
 	BasisRequested = "requested"
 	BasisUpstream  = "backend"
@@ -114,6 +114,13 @@ func matchesAnyText(re *syntax.Regexp) bool {
 		return len(inner) == 1 && matchesAnyText(inner[0])
 	}
 	return false
+}
+
+// HasOwnPricingRules reports whether any rule is more specific than a catch-all.
+// Only catch-alls price every name the same way, so with none the console
+// does not flag unpriced usage.
+func HasOwnPricingRules(rules []PricingRule) bool {
+	return slices.ContainsFunc(rules, func(rule PricingRule) bool { return !isCatchAll(rule) })
 }
 
 // UpstreamPricingRule returns the rule that prices requests served by upstream.

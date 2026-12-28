@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/yuluo688/credit-manager/internal/service"
+	"github.com/yuluo688/credit-manager/internal/store"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -63,21 +64,23 @@ func getOverview(ctx context.Context, svc *service.Service, query map[string][]s
 		usageViews = append(usageViews, usageView(u))
 	}
 	return jsonOK(map[string]any{
-		"status":         "ok",
-		"plugin":         service.PluginID,
-		"version":        service.PluginVersion,
-		"data_dir":       svc.Config().DataDir,
-		"keys":           keyViews,
-		"pricing":        pricing,
-		"usage_by_key":   byKey,
-		"usage_by_model": byModel,
-		"used_models":    usedModels,
-		"used_auths":     usedAuths,
-		"filters":        usageFilterView(filter),
-		"recent_usage":   usageViews,
-		"usage_trend":    trend,
-		"timezone":       timezone,
-		"usage_summary":  summary,
+		"status":   "ok",
+		"plugin":   service.PluginID,
+		"version":  service.PluginVersion,
+		"data_dir": svc.Config().DataDir,
+		"keys":     keyViews,
+		"pricing":  pricing,
+		// Without a priced model every request is unpriced, so none is flagged.
+		"has_own_price_rule": store.HasOwnPricingRules(pricing),
+		"usage_by_key":       byKey,
+		"usage_by_model":     byModel,
+		"used_models":        usedModels,
+		"used_auths":         usedAuths,
+		"filters":            usageFilterView(filter),
+		"recent_usage":       usageViews,
+		"usage_trend":        trend,
+		"timezone":           timezone,
+		"usage_summary":      summary,
 	}), nil
 }
 

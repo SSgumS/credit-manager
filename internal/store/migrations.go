@@ -522,7 +522,13 @@ var migrations = []migration{
 		version: 36,
 		name:    "auth quota history generation",
 		up:      authQuotaHistoryGenerationStatements(),
-	}}
+	},
+	{
+		version: 37,
+		name:    "backend model pricing",
+		up:      []string{`ALTER TABLE usage_ledger ADD COLUMN pricing_basis TEXT`},
+	},
+}
 
 // Migrate applies every pending migration transactionally.
 func Migrate(ctx context.Context, db *sql.DB) error {

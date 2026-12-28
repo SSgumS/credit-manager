@@ -53,7 +53,7 @@ func (f *upstreamFallback) price(settlement *store.Settlement) error {
 	if err != nil {
 		return err
 	}
-	settlement.PricingRuleID = resolution.RuleID
+	settlement.PricingRuleID, settlement.PricingBasis = resolution.RuleID, resolution.Basis
 	// Missing usage is billed later, when the host reports it.
 	if settlement.Source == "reserved_fallback" {
 		return nil
@@ -186,7 +186,7 @@ func (s *Service) repriceByUpstream(ctx context.Context, fallback *upstreamFallb
 	if err != nil {
 		return err
 	}
-	return s.store.UpdateUsageDetail(ctx, entry.ID, usage, cost, store.UsagePricing{RuleID: resolution.RuleID})
+	return s.store.UpdateUsageDetail(ctx, entry.ID, usage, cost, store.UsagePricing{RuleID: resolution.RuleID, Basis: resolution.Basis})
 }
 
 // CorrectUpstreamModel records the model the host names for a settled row and

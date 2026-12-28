@@ -1157,6 +1157,7 @@ html[data-palette="dark"] .list-search::before { filter: brightness(0) invert(1)
 .usage-model-upstream { display: flex; align-items: center; gap: 5px; margin-top: 3px; overflow: hidden; color: var(--warn); font-family: var(--font-sans); font-size: .72rem; font-weight: 600; white-space: nowrap; }
 .usage-model-upstream .upstream-model-mismatch { flex: 0 0 auto; padding: 1px 6px; font-size: .64rem; }
 .usage-model-upstream .upstream-model-mismatch::before { display: none; }
+.usage-model-priced { margin-top: 3px; overflow: hidden; color: var(--muted); font-family: var(--font-sans); font-size: .72rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .usage-table td.usage-key { width: 210px; max-width: 210px; white-space: normal; }
 .usage-table .usage-key-label { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
 .usage-table .usage-key-label strong { flex: 1 1 auto; min-width: 0; font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -187,6 +187,17 @@ func (f *pricingFlow) check(entry store.UsageEntry, cost money.MicroUSD, ruleID 
 	}
 }
 
+func (f *pricingFlow) checkBasis(entry store.UsageEntry, basis string) {
+	f.t.Helper()
+	got := ""
+	if entry.PricingBasis != nil {
+		got = *entry.PricingBasis
+	}
+	if got != basis {
+		f.t.Fatalf("basis = %q, want %q", got, basis)
+	}
+}
+
 func (f *pricingFlow) spend() (settled, held money.MicroUSD) {
 	f.t.Helper()
 	key, err := f.svc.Store().GetPluginKey(context.Background(), f.key.ID)
@@ -378,6 +389,7 @@ func TestUpstreamPricingFailedAttemptPricesUsageByServingModel(t *testing.T) {
 		f.observe(call, "-failed", "real", million, false)
 		f.settleAttempt(call)
 		f.check(f.entry(call), 24, "real")
+		f.checkBasis(f.entry(call), store.BasisUpstream)
 	})
 	t.Run("usage after settlement", func(t *testing.T) {
 		f := newPricingFlow(t, nil, keyLimits{})
@@ -386,6 +398,7 @@ func TestUpstreamPricingFailedAttemptPricesUsageByServingModel(t *testing.T) {
 		f.settleAttempt(call)
 		f.late(call, "-late", "real", million)
 		f.check(f.entry(call), 24, "real")
+		f.checkBasis(f.entry(call), store.BasisUpstream)
 	})
 }
 
@@ -405,6 +418,7 @@ func TestUpstreamPricingFailedAttemptWithoutUsageIsFree(t *testing.T) {
 		f.svc.CaptureUpstreamResponseModel(call.id, "picture")
 		f.settleAttempt(call)
 		f.check(f.entry(call), 0, "picture")
+		f.checkBasis(f.entry(call), store.BasisUpstream)
 	})
 	t.Run("model corrected after settlement", func(t *testing.T) {
 		f := newFlow(t)
@@ -412,6 +426,7 @@ func TestUpstreamPricingFailedAttemptWithoutUsageIsFree(t *testing.T) {
 		f.settleAttempt(call)
 		f.late(call, "-late", "picture", money.TokenUsage{})
 		f.check(f.entry(call), 0, "picture")
+		f.checkBasis(f.entry(call), store.BasisUpstream)
 	})
 }
 
@@ -558,6 +573,34 @@ func TestUpstreamPricingResolutionTable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The basis records which rule priced a row, including after a late correction.
+func TestUpstreamPricingRecordsPricingBasis(t *testing.T) {
+	f := newPricingFlow(t, nil, keyLimits{})
+	f.rule("real", 4, 20)
+	f.rule("named", 8, 40)
+	f.checkBasis(f.run("named", "real", million), store.BasisRequested)
+	f.checkBasis(f.run("alias", "real", million), store.BasisUpstream)
+	f.checkBasis(f.run("alias", "nobody", million), store.BasisNone)
+
+	f.deleteRule(BootstrapPricingRuleID)
+	f.rule("any", 0, 0, func(r *store.PricingRule) {
+		r.MatchKind, r.Pattern, r.Priority = store.MatchGlob, "*", 1
+		r.Price = money.PricePerMTok{Input: 4, Output: 20}
+	})
+	priced := f.run("alias", "nobody", million)
+	f.check(priced, 24, "any")
+	f.checkBasis(priced, store.BasisDefault)
+
+	late := newPricingFlow(t, nil, keyLimits{})
+	late.rule("real", 4, 20)
+	call := late.mustReserve("alias")
+	late.settle(call, usageparse.Result{Found: true, Source: "openai", Usage: million})
+	late.checkBasis(late.entry(call), store.BasisNone)
+	late.late(call, "-a", "real", money.TokenUsage{})
+	late.check(late.entry(call), 24, "real")
+	late.checkBasis(late.entry(call), store.BasisUpstream)
 }
 
 // A per-image catch-all still holds the flat image price, and a token-priced

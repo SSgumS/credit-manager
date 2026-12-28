@@ -34,6 +34,7 @@ type UsageEntry struct {
 	Model                 string
 	UpstreamResponseModel string
 	PricingRuleID         *string
+	PricingBasis          *string
 	Usage                 money.TokenUsage
 	CostMicroUSD          money.MicroUSD
 	EstimatedCostMicroUSD money.MicroUSD
@@ -174,6 +175,7 @@ func modelHasPrefix(model, prefix string) bool {
 // UsagePricing names what a repriced ledger row was priced by.
 type UsagePricing struct {
 	RuleID *string
+	Basis  string
 }
 
 // UpdateUsageDetail replaces fallback token estimates with the host's final
@@ -226,7 +228,7 @@ func (s *Store) UpdateUsageDetail(ctx context.Context, ledgerID string, usage mo
 	}
 	for _, applied := range pricing {
 		if _, err := tx.ExecContext(ctx, `UPDATE usage_ledger SET
-			pricing_rule_id=(SELECT id FROM pricing_rules WHERE id = ?) WHERE id=?`, applied.RuleID, ledgerID); err != nil {
+			pricing_rule_id=(SELECT id FROM pricing_rules WHERE id = ?), pricing_basis=? WHERE id=?`, applied.RuleID, nullableString(applied.Basis), ledgerID); err != nil {
 			return fmt.Errorf("update usage pricing: %w", err)
 		}
 	}
@@ -283,7 +285,7 @@ func usageListQuery(filter UsageFilter) (string, []any) {
 		limit = 100
 	}
 	query := `SELECT u.id, u.reservation_id, u.caller_id, u.plugin_key_id,
-		COALESCE(u.executor_type, ''), u.model, COALESCE(u.upstream_response_model, ''), u.pricing_rule_id,
+		COALESCE(u.executor_type, ''), u.model, COALESCE(u.upstream_response_model, ''), u.pricing_rule_id, u.pricing_basis,
 		u.input_tokens, u.output_tokens, u.reasoning_tokens, u.cached_tokens, u.cache_read_tokens,
 		u.cache_creation_tokens, u.total_tokens, u.cost_micro_usd, COALESCE(u.estimated_cost_micro_usd, u.cost_micro_usd, 0), u.source,
 		COALESCE(r.settlement_summary, ''), u.tier, u.result, u.first_token_latency_ms,
@@ -312,13 +314,13 @@ func (s *Store) ListUsage(ctx context.Context, filter UsageFilter) ([]UsageEntry
 	var out []UsageEntry
 	for rows.Next() {
 		var entry UsageEntry
-		var pricing sql.NullString
+		var pricing, basis sql.NullString
 		var created int64
 		var firstTokenLatency, generationDuration sql.NullInt64
 		var tokensPerSecond sql.NullFloat64
 		var tier, resultLabel, thinkingIntensity sql.NullString
 		if err := rows.Scan(&entry.ID, &entry.ReservationID, &entry.CallerID, &entry.PluginKeyID,
-			&entry.ExecutorType, &entry.Model, &entry.UpstreamResponseModel, &pricing, &entry.Usage.Input, &entry.Usage.Output, &entry.Usage.Reasoning, &entry.Usage.Cached,
+			&entry.ExecutorType, &entry.Model, &entry.UpstreamResponseModel, &pricing, &basis, &entry.Usage.Input, &entry.Usage.Output, &entry.Usage.Reasoning, &entry.Usage.Cached,
 			&entry.Usage.CacheRead, &entry.Usage.CacheCreation, &entry.Usage.ReportedTotal, &entry.CostMicroUSD, &entry.EstimatedCostMicroUSD, &entry.Source,
 			&entry.SettlementSummary, &tier,
 			&resultLabel, &firstTokenLatency, &generationDuration, &tokensPerSecond, &thinkingIntensity,
@@ -330,6 +332,10 @@ func (s *Store) ListUsage(ctx context.Context, filter UsageFilter) ([]UsageEntry
 		if pricing.Valid {
 			value := pricing.String
 			entry.PricingRuleID = &value
+		}
+		if basis.Valid {
+			value := basis.String
+			entry.PricingBasis = &value
 		}
 		if tier.Valid {
 			value := tier.String

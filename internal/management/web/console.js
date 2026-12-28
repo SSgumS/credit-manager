@@ -333,6 +333,8 @@
     '上游响应': { 'zh-TW':'上游回應', en:'Upstream', ru:'Апстрим' },
     '模型不一致': { 'zh-TW':'模型不一致', en:'Mismatch', ru:'Несовпадение' },
     '疑似版本变体': { 'zh-TW':'疑似版本變體', en:'Variant', ru:'Вариант' },
+    '按上游模型计价': { 'zh-TW':'按上游模型計價', en:'Priced by', ru:'Цена по модели' },
+    '未定价': { 'zh-TW':'未定價', en:'No price', ru:'Нет цены' },
     '已刷新': { 'zh-TW':'已重新整理', en:'Refreshed', ru:'Обновлено' },
 
     // Auth quotas, routing & warmup
@@ -5222,17 +5224,28 @@
       const detail = parsed.detail ? '<div class="usage-result-detail'+(normalized === 'cancelled' ? ' is-warn' : '')+'" title="'+esc(parsed.raw)+'">'+esc(parsed.detail)+'</div>' : '';
       return '<td class="usage-result" title="'+esc(title)+'"><div class="usage-result-head"><span class="badge '+badgeClass+'">'+esc(result)+'</span></div>'+detail+'</td>';
     };
+    const flagUnpriced = Boolean(state.overview && state.overview.has_own_price_rule);
+    const usagePricingLine = u => {
+      if (u.pricing_basis === 'backend') {
+        const priced = t('按上游模型计价') + ' ' + String(u.upstream_response_model || '').trim();
+        return '<div class="usage-model-priced" title="'+esc(priced)+'">'+esc(priced)+'</div>';
+      }
+      if (u.pricing_basis === 'none' && flagUnpriced && usageTokens(u) > 0) {
+        return '<div class="usage-model-priced"><span class="badge warn">'+esc(t('未定价'))+'</span></div>';
+      }
+      return '';
+    };
     const usageModelCell = u => {
       const model = String(u.model || '').trim() || '—';
       const upstream = String(u.upstream_response_model || '').trim();
       if (!upstream || u.upstream_model_mismatch !== true) {
-        return '<td class="mono model" title="'+esc(model)+'"><div class="usage-model-request">'+esc(model)+'</div></td>';
+        return '<td class="mono model" title="'+esc(model)+'"><div class="usage-model-request">'+esc(model)+'</div>'+usagePricingLine(u)+'</td>';
       }
       const variant = u.upstream_model_variant === true;
       const label = variant ? t('疑似版本变体') : t('模型不一致');
       const badgeClass = 'warn';
       const title = t('请求模型')+': '+model+'; '+t('上游响应')+': '+upstream;
-      return '<td class="mono model" title="'+esc(title)+'"><div class="usage-model-request">'+esc(model)+'</div><div class="usage-model-upstream">&#8627; '+esc(t('上游响应'))+': '+esc(upstream)+' <span class="badge '+badgeClass+' upstream-model-mismatch">'+esc(label)+'</span></div></td>';
+      return '<td class="mono model" title="'+esc(title)+'"><div class="usage-model-request">'+esc(model)+'</div><div class="usage-model-upstream">&#8627; '+esc(t('上游响应'))+': '+esc(upstream)+' <span class="badge '+badgeClass+' upstream-model-mismatch">'+esc(label)+'</span></div>'+usagePricingLine(u)+'</td>';
     };
 
     $('usageRecent').innerHTML = items.length ? '<div class="table-scroll"><table class="usage-table"><thead><tr><th>时间</th><th>账号</th><th>模型</th><th>来源</th><th>执行器</th><th>结果</th><th>首字延迟</th><th>生成时间</th><th>TPS</th><th>思考强度</th><th>输入</th><th>输出</th><th>思考</th><th>缓存读</th><th>缓存写</th><th>总 Token</th><th>缓存命中</th><th>费用</th></tr></thead><tbody>' +
