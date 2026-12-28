@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -138,7 +139,7 @@ func updateAuthQuotaConcurrency(ctx context.Context, svc *service.Service, body 
 	item, err := svc.SetAuthConcurrencyLimit(ctx, req.Provider, authID, *req.MaxConcurrentRequests)
 	if err != nil {
 		msg := strings.ToLower(err.Error())
-		if strings.Contains(msg, "required") || strings.Contains(msg, "negative") {
+		if errors.Is(err, store.ErrRoutingCapConflict) || errors.Is(err, store.ErrRoutingCapDraining) || strings.Contains(msg, "required") || strings.Contains(msg, "negative") {
 			return jsonErrNoStore(http.StatusBadRequest, err.Error()), nil
 		}
 		if strings.Contains(msg, "unavailable") {
@@ -168,7 +169,7 @@ func updateAuthQuotaConcurrencyBatch(ctx context.Context, svc *service.Service, 
 	result, err := svc.SetAuthConcurrencyLimits(ctx, service.AuthQuotaFilter{Provider: req.Provider, Q: req.Q}, req.Items, *req.MaxConcurrentRequests)
 	if err != nil {
 		msg := strings.ToLower(err.Error())
-		if strings.Contains(msg, "required") || strings.Contains(msg, "negative") {
+		if errors.Is(err, store.ErrRoutingCapConflict) || errors.Is(err, store.ErrRoutingCapDraining) || strings.Contains(msg, "required") || strings.Contains(msg, "negative") {
 			return jsonErrNoStore(http.StatusBadRequest, err.Error()), nil
 		}
 		if strings.Contains(msg, "unavailable") {

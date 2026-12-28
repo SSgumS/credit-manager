@@ -162,12 +162,23 @@ type pendingAuthCapture struct {
 	ledgerID  string
 	// plan holds the price read at admission; late usage is billed with it.
 	// Set by the settlement, before ledgerID is published.
-	plan      *ReservePlan
-	auth      store.AuthIdentity
-	hasAuth   bool
-	usage     money.TokenUsage
-	hasUsage  bool
-	usageTier string
+	plan    *ReservePlan
+	auth    store.AuthIdentity
+	hasAuth bool
+	// routingMode is the strategy that owns this request's auth selection for
+	// its whole lifetime, so retries never mix CM and CPA-native binding.
+	routingMode string
+	// routingPinned records that routingMode and the affinity fields were
+	// snapshotted together at first pick.
+	routingPinned     bool
+	routingAffinity   bool
+	routingTTLSeconds int64
+	// nativeCandidates lists the possibly selected auth identities of a native
+	// request. CPA selects without a callback, so warmup treats them as active.
+	nativeCandidates map[string]struct{}
+	usage            money.TokenUsage
+	hasUsage         bool
+	usageTier        string
 	// usageFailed marks usage of a failed attempt; any later usage replaces it.
 	usageFailed bool
 	// usageSettled is true once a settlement or correction took the usage.

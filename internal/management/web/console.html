@@ -795,6 +795,7 @@
               <option value="round-robin">轮询</option>
               <option value="fill-first">填充优先</option>
               <option value="least-busy">最少忙碌</option>
+              <option value="cpa-native">CPA 原生路由</option>
             </select>
           </div>
           <div class="auth-routing-row" role="listitem">
@@ -813,6 +814,12 @@
               <span>空闲超时（秒），默认 3600</span>
             </div>
             <input id="authQuotaSessionAffinityTTL" class="auth-routing-control auth-routing-ttl-input" type="number" min="60" step="60" value="3600" inputmode="numeric" aria-label="粘性空闲" title="空闲超时（秒），默认 3600"/>
+          </div>
+          <div class="auth-routing-row" role="listitem" id="authRoutingNativeNote" hidden>
+            <div class="auth-routing-copy">
+              <strong>CPA 原生路由</strong>
+              <span>由 CPA 负责权重、故障转移与会话粘性；本插件保留 Key 策略和计费。启用前需将所有认证并发上限清零。</span>
+            </div>
           </div>
         </div>
       </div>

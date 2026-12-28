@@ -54,7 +54,21 @@ func (s *Store) UpsertAuthConcurrencyLimit(ctx context.Context, provider, authID
 	if maxConcurrent < 0 {
 		return fmt.Errorf("%w: max concurrent requests must not be negative", ErrInvalidArgument)
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO auth_concurrency_limits(
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin auth concurrency limit: %w", err)
+	}
+	defer tx.Rollback()
+	if maxConcurrent > 0 {
+		strategy, err := authRoutingStrategyTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if strategy == AuthRoutingNative {
+			return ErrRoutingCapConflict
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO auth_concurrency_limits(
 		provider, auth_id, max_concurrent_requests, updated_at_unix_ms
 	) VALUES (?, ?, ?, ?)
 	ON CONFLICT(provider, auth_id) DO UPDATE SET
@@ -63,6 +77,9 @@ func (s *Store) UpsertAuthConcurrencyLimit(ctx context.Context, provider, authID
 		provider, authID, maxConcurrent, nowUnixMilli())
 	if err != nil {
 		return fmt.Errorf("upsert auth concurrency limit: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit auth concurrency limit: %w", err)
 	}
 	return nil
 }
@@ -77,6 +94,23 @@ func (s *Store) UpsertAuthConcurrencyLimits(ctx context.Context, limits []AuthCo
 		return fmt.Errorf("begin auth concurrency batch: %w", err)
 	}
 	defer tx.Rollback()
+	strategy, err := authRoutingStrategyTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if strategy == AuthRoutingNative {
+		for _, item := range limits {
+			if _, _, keyErr := authConcurrencyKey(item.Provider, item.AuthID); keyErr != nil {
+				return keyErr
+			}
+			if item.MaxConcurrentRequests < 0 {
+				return fmt.Errorf("%w: max concurrent requests must not be negative", ErrInvalidArgument)
+			}
+			if item.MaxConcurrentRequests > 0 {
+				return ErrRoutingCapConflict
+			}
+		}
+	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO auth_concurrency_limits(
 		provider, auth_id, max_concurrent_requests, updated_at_unix_ms
 	) VALUES (?, ?, ?, ?)

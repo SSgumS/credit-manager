@@ -1355,6 +1355,7 @@ html[data-palette="dark"] .auth-quota-card[data-provider="antigravity"] .auth-qu
 .auth-routing-list { display: flex; flex-direction: column; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .auth-routing-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 60px; padding: 12px 4px; border-bottom: 1px solid var(--line-soft); }
 .auth-routing-row:last-child { border-bottom: 0; }
+.auth-routing-row[hidden] { display: none; }
 .auth-routing-copy { display: grid; gap: 3px; min-width: 0; flex: 1 1 0; }
 .auth-routing-row > :not(.auth-routing-copy) { flex: none; margin-left: auto; align-self: center; }
 .auth-routing-modal .auth-routing-row > .auth-routing-control { width: 180px; min-width: 180px; max-width: 180px; }
