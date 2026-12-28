@@ -171,11 +171,16 @@ func modelHasPrefix(model, prefix string) bool {
 	return next == '-' || next == '.' || next == '_'
 }
 
+// UsagePricing names what a repriced ledger row was priced by.
+type UsagePricing struct {
+	RuleID *string
+}
+
 // UpdateUsageDetail replaces fallback token estimates with the host's final
 // usage record and reprices the already-settled ledger row. Preserve
 // protocol-derived sources when they were already available; only relabel
 // the synthetic fallback source.
-func (s *Store) UpdateUsageDetail(ctx context.Context, ledgerID string, usage money.TokenUsage, cost money.MicroUSD) error {
+func (s *Store) UpdateUsageDetail(ctx context.Context, ledgerID string, usage money.TokenUsage, cost money.MicroUSD, pricing ...UsagePricing) error {
 	ledgerID = strings.TrimSpace(ledgerID)
 	if ledgerID == "" {
 		return fmt.Errorf("%w: usage ledger id is required", ErrInvalidArgument)
@@ -209,15 +214,21 @@ func (s *Store) UpdateUsageDetail(ctx context.Context, ledgerID string, usage mo
 	result, err := tx.ExecContext(ctx, `UPDATE usage_ledger SET
 		input_tokens=?, output_tokens=?, reasoning_tokens=?, cached_tokens=?, cache_read_tokens=?, cache_creation_tokens=?,
 		total_tokens=?, cost_micro_usd=?,
-		source=CASE WHEN source='reserved_fallback' THEN 'host_usage' ELSE source END
+		source=CASE WHEN source='reserved_fallback' AND ? THEN 'host_usage' ELSE source END
 		WHERE id=?`,
 		usage.Input, usage.Output, usage.Reasoning, usage.Cached, usage.CacheRead, usage.CacheCreation,
-		money.ReportedTotal(usage), cost, ledgerID)
+		money.ReportedTotal(usage), cost, usage.HasTokens(), ledgerID)
 	if err != nil {
 		return fmt.Errorf("update usage detail: %w", err)
 	}
 	if err := requireOneRow(result, ErrInvalidArgument); err != nil {
 		return err
+	}
+	for _, applied := range pricing {
+		if _, err := tx.ExecContext(ctx, `UPDATE usage_ledger SET
+			pricing_rule_id=(SELECT id FROM pricing_rules WHERE id = ?) WHERE id=?`, applied.RuleID, ledgerID); err != nil {
+			return fmt.Errorf("update usage pricing: %w", err)
+		}
 	}
 
 	delta := int64(cost) - previousCost

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -59,7 +60,9 @@ func handleUsage(raw []byte) ([]byte, error) {
 	ctx := context.Background()
 	if match.NewModel {
 		if upstreamModel := strings.TrimSpace(record.Model); upstreamModel != "" {
-			_ = svc.Store().UpdateUsageUpstreamResponseModel(ctx, match.LedgerID, upstreamModel)
+			if err := svc.CorrectUpstreamModel(ctx, match, upstreamModel); err != nil {
+				log.Printf("credit-manager: correct upstream model of %s: %v", match.LedgerID, err)
+			}
 		}
 	}
 	if match.NewAuth {

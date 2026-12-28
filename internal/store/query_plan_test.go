@@ -124,6 +124,15 @@ func TestListUsageDefaultFilterFollowsCreatedIndex(t *testing.T) {
 	assertPlanAvoidsFullScan(t, plan)
 }
 
+func TestRecentUpstreamModelsFollowsCreatedIndex(t *testing.T) {
+	st := newTestStore(t)
+	defer st.Close()
+	seedPlanFixture(t, st)
+	plan := explainPlan(t, st, recentUpstreamModelsQuery, int64(0), "m")
+	assertPlanUses(t, plan, "usage_ledger_created_idx")
+	assertPlanAvoidsFullScan(t, plan)
+}
+
 func TestStaleReservationQueriesUseHeldIndex(t *testing.T) {
 	st := newTestStore(t)
 	defer st.Close()

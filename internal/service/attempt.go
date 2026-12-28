@@ -59,6 +59,7 @@ func (s *Service) SettleZeroCostAttempt(ctx context.Context, reservation store.R
 		SettlementSummary:     summary,
 	}
 	s.closeAttempts(reservation.ID, true, false)
+	plan.upstream = plan.upstream.forFailedAttempt()
 	return s.settleWithAuth(ctx, settlement, plan)
 }
 

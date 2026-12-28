@@ -36,6 +36,9 @@ type ReservePlan struct {
 	PricingRuleID  *string
 	Amount         money.MicroUSD
 	AllowUnpriced  bool
+	// upstream is set when the name has no rule of its own, so the serving model
+	// decides the price.
+	upstream *upstreamFallback
 }
 
 func (p ReservePlan) priceFor(usage money.TokenUsage, serviceTier string) money.PricePerMTok {
@@ -65,6 +68,14 @@ func (s *Service) BuildReservePlan(ctx context.Context, model string, body []byt
 	if model == "" {
 		return ReservePlan{}, fmt.Errorf("%w: %w: model is required", ErrInvalidRequest, store.ErrInvalidArgument)
 	}
+	plan, err := s.planByRequestedName(ctx, model, body, meta)
+	if err != nil {
+		return ReservePlan{}, err
+	}
+	return s.withUpstreamFallback(ctx, plan, body, meta)
+}
+
+func (s *Service) planByRequestedName(ctx context.Context, model string, body []byte, meta *requestMetadata) (ReservePlan, error) {
 	plan := ReservePlan{Model: model}
 	rule, err := s.store.ResolvePricingRule(ctx, model)
 	switch {
@@ -86,11 +97,7 @@ func (s *Service) BuildReservePlan(ctx context.Context, model string, body []byt
 			if s.cfg.Pricing.Default == nil {
 				return ReservePlan{}, errors.New("default pricing missing")
 			}
-			plan.Price = money.PricePerMTok{
-				Input: money.MicroUSD(s.cfg.Pricing.Default.Input), Output: money.MicroUSD(s.cfg.Pricing.Default.Output),
-				Reasoning: money.MicroUSD(s.cfg.Pricing.Default.Reasoning), Cached: money.MicroUSD(s.cfg.Pricing.Default.Cached),
-				CacheRead: money.MicroUSD(s.cfg.Pricing.Default.CacheRead), CacheCreation: money.MicroUSD(s.cfg.Pricing.Default.CacheCreation),
-			}
+			plan.Price = defaultPriceCard(s.cfg.Pricing.Default)
 		}
 	default:
 		return ReservePlan{}, err
@@ -126,6 +133,14 @@ func (s *Service) BuildReservePlan(ctx context.Context, model string, body []byt
 	}
 	plan.Amount = cost
 	return plan, nil
+}
+
+func defaultPriceCard(card *config.PerMTokPricing) money.PricePerMTok {
+	return money.PricePerMTok{
+		Input: money.MicroUSD(card.Input), Output: money.MicroUSD(card.Output),
+		Reasoning: money.MicroUSD(card.Reasoning), Cached: money.MicroUSD(card.Cached),
+		CacheRead: money.MicroUSD(card.CacheRead), CacheCreation: money.MicroUSD(card.CacheCreation),
+	}
 }
 
 func (s *Service) Reserve(ctx context.Context, key store.PluginKey, plan ReservePlan, idempotency string) (store.Reservation, error) {
@@ -239,7 +254,11 @@ func (s *Service) SettleFromUsage(ctx context.Context, reservation store.Reserva
 		_, err = s.store.Release(ctx, reservation.ID, "missing_usage")
 		return err
 	default:
-		if plan.Price.IsPerImage() {
+		perImage, err := s.settlesPerImage(plan, reservation.ID)
+		if err != nil {
+			return err
+		}
+		if perImage {
 			return s.settleResolvedUsage(ctx, reservation, plan, money.TokenUsage{Images: plan.ImageCount}, "per_image", "missing_usage_settle_per_image", metrics)
 		}
 		return s.settleMissingUsage(ctx, reservation, plan, metrics)
@@ -249,6 +268,20 @@ func (s *Service) SettleFromUsage(ctx context.Context, reservation store.Reserva
 // requestDidFail reports whether the client got no complete response.
 func requestDidFail(metrics store.UsageMetrics) bool {
 	return metrics.Result != nil && *metrics.Result != "success"
+}
+
+func (s *Service) settlesPerImage(plan ReservePlan, reservationID string) (bool, error) {
+	if plan.upstream == nil {
+		return plan.Price.IsPerImage(), nil
+	}
+	s.authMu.Lock()
+	model := ""
+	if pending := s.authPending[reservationID]; pending != nil {
+		model = pending.upstreamResponseModel
+	}
+	s.authMu.Unlock()
+	resolution, err := plan.upstream.resolve(model)
+	return resolution.Price.IsPerImage(), err
 }
 
 func (s *Service) settleResolvedUsage(ctx context.Context, reservation store.Reservation, plan ReservePlan, usage money.TokenUsage, source, summary string, metrics store.UsageMetrics) error {
@@ -336,6 +369,11 @@ func (s *Service) settleMissingUsage(ctx context.Context, reservation store.Rese
 		if pending.hasAuth {
 			settlement.Auth = pending.auth
 		}
+		if plan.upstream != nil {
+			if err := plan.upstream.price(&settlement); err != nil {
+				return err
+			}
+		}
 		previousLedgerID := pending.ledgerID
 		// Keep usage.handle from seeing this ID until the ledger row exists.
 		pending.ledgerID = ledgerID
@@ -349,6 +387,11 @@ func (s *Service) settleMissingUsage(ctx context.Context, reservation store.Rese
 			s.retireCaptureLocked(reservation.ID)
 		}
 	} else {
+		if plan.upstream != nil {
+			if err := plan.upstream.price(&settlement); err != nil {
+				return err
+			}
+		}
 		if _, err := s.store.Settle(ctx, settlement); err != nil {
 			return err
 		}
@@ -375,6 +418,11 @@ func (s *Service) applyHostUsage(ctx context.Context, match HostUsageMatch, usag
 	if !usageFound(usage) {
 		return nil
 	}
+	upstream := match.upstream()
+	if upstream != nil {
+		repriceMu.Lock()
+		defer repriceMu.Unlock()
+	}
 	ledgerID := match.LedgerID
 	entry, err := s.store.GetUsage(ctx, ledgerID)
 	if err != nil {
@@ -388,6 +436,9 @@ func (s *Service) applyHostUsage(ctx context.Context, match HostUsageMatch, usag
 			serviceTier = ""
 			_ = s.store.UpdateUsageTier(ctx, ledgerID, "default")
 		}
+	}
+	if upstream != nil {
+		return s.repriceByUpstream(ctx, upstream, entry, usage, serviceTier)
 	}
 	price, err := s.priceForUsage(ctx, match.plan, entry, usage, serviceTier)
 	if err != nil {
@@ -430,11 +481,7 @@ func (s *Service) priceForUsage(ctx context.Context, plan *ReservePlan, entry st
 			base, tiers = rule.Price, rule.Tiers
 		case errors.Is(err, store.ErrPricingRuleNotFound):
 			if s.cfg.Pricing.UnknownPolicy == config.UnknownPricingDefault && s.cfg.Pricing.Default != nil {
-				base = money.PricePerMTok{
-					Input: money.MicroUSD(s.cfg.Pricing.Default.Input), Output: money.MicroUSD(s.cfg.Pricing.Default.Output),
-					Reasoning: money.MicroUSD(s.cfg.Pricing.Default.Reasoning), Cached: money.MicroUSD(s.cfg.Pricing.Default.Cached),
-					CacheRead: money.MicroUSD(s.cfg.Pricing.Default.CacheRead), CacheCreation: money.MicroUSD(s.cfg.Pricing.Default.CacheCreation),
-				}
+				base = defaultPriceCard(s.cfg.Pricing.Default)
 			}
 		default:
 			return money.PricePerMTok{}, err
@@ -468,6 +515,12 @@ func (s *Service) settleWithAuth(ctx context.Context, settlement store.Settlemen
 		hook(settlement.ReservationID)
 	}
 	s.prepareSettlement(&settlement, plan)
+	if plan.upstream != nil {
+		if err := plan.upstream.price(&settlement); err != nil {
+			s.completeSettlement(&settlement, false)
+			return err
+		}
+	}
 	if hook := settleHooks.beforeCommit; hook != nil {
 		hook(settlement.ReservationID)
 	}
@@ -568,7 +621,7 @@ func (s *Service) completeSettlement(settlement *store.Settlement, committed boo
 func (s *Service) applySettlementCorrection(ctx context.Context, match HostUsageMatch, correction settlementCorrection) {
 	ledgerID := match.LedgerID
 	if correction.applyModel {
-		if err := s.store.UpdateUsageUpstreamResponseModel(ctx, ledgerID, correction.model); err != nil {
+		if err := s.CorrectUpstreamModel(ctx, match, correction.model); err != nil {
 			log.Printf("credit-manager: correct upstream model of %s: %v", ledgerID, err)
 		}
 	}

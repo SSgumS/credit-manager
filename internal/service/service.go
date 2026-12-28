@@ -48,6 +48,9 @@ type Service struct {
 	warmupHolds        map[string]store.AuthIdentity
 	cleanupMu          sync.Mutex
 	lastCleanup        time.Time
+	upstreamsMu        sync.Mutex
+	upstreams          map[string]recentUpstreams
+	upstreamRules      []store.PricingRule
 	authQuotaMu        sync.RWMutex
 	authQuotaSource    AuthQuotaSource
 	authQuotaRefreshMu sync.Mutex
